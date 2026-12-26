@@ -212,6 +212,9 @@ priv fn would_block(e: std.sys.IoError) -> bool {
     }
 }
 
+/// How long a server may take nothing of a message before it counts as gone.
+priv const STALL_MS: u64 = 30_000
+
 /// Sends all of `data`.
 priv fn link_write(mut l: Link, data: [u8], deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
     let at: u64 = 0
@@ -222,7 +225,13 @@ priv fn link_write(mut l: Link, data: [u8], deadline: u64) needs { std.sys.Net, 
                 at += n
                 if at == data.len() && !l.has_backlog() { break }
             },
-            .Blocked => l.wait(.Writable, deadline, "sending to ${l.address}")?,
+            .Blocked => {
+                let stalled = try l.wait(.Writable, std.num.min(deadline, deadline_after(STALL_MS)), "sending to ${l.address}")
+                if stalled is .Err(e) {
+                    if e is .Timeout { .. } && std.sys.Clock.now() < deadline { fail network(l.address, "the server stopped reading") }
+                    fail e.clone()
+                }
+            },
             .Ended => fail network(l.address, "the server closed the connection"),
         }
     }

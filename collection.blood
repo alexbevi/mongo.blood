@@ -625,5 +625,8 @@ pub fn Collection.drop_index(c: Collection, name: str) needs { Io } fails { Erro
     c.manage_collection(bson.doc().with("dropIndexes", c.name).with("index", name))?
 }
 
-/// Deletes the collection with its documents and indexes.
-pub fn Collection.drop(c: Collection) needs { Io } fails { Error } { c.manage_collection(bson.doc().with("drop", c.name))? }
+/// Deletes the collection with its documents and indexes. Does nothing if there is no such collection.
+pub fn Collection.drop(c: Collection) needs { Io } fails { Error } {
+    // Before MongoDB 7.0, error 26 says that there is none.
+    try { c.manage_collection(bson.doc().with("drop", c.name))? } catch { e => if e.code() != .Some(26) { fail e } }
+}

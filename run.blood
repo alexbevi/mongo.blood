@@ -136,7 +136,7 @@ priv fn attempt(
             conn_tell(mut lease.conn, call.database, body, call.docs, deadline)?
             .Ok((bson.doc().with("ok", 1i32), .None))
         } else {
-            let message = conn_ask(mut lease.conn, call.database, body, call.docs, call.lift, deadline)?
+            let message = conn_await(mut lease.conn, call.database, body, call.docs, call.lift, c.config, c.roots, deadline)?
             .Ok((message.body, message.batch))
         }
     } catch { e => .Err(e) }
@@ -211,7 +211,9 @@ priv fn dress(
             }
         }
     }
-    if time_left(deadline, "preparing a command")? is .Some(left) && !in_transaction(session) && !(call.kind is .Other) {
+    // The server would count the time of all batches together, but `deadline` is for the first one.
+    let batches = call.lift && call.need is .Read(_) && !body.contains("singleBatch")
+    if time_left(deadline, "preparing a command")? is .Some(left) && !in_transaction(session) && !(call.kind is .Other) && !batches {
         body.insert("maxTimeMS", (left / MS + 1).to_i64())
     }
     body

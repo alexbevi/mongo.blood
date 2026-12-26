@@ -212,7 +212,7 @@ pub fn Collection.drop_index(c: Collection, name: str) needs { Io } fails { Erro
 pub fn Collection.drop(c: Collection) needs { Io } fails { Error }
 ```
 
-Deletes the collection with its documents and indexes.
+Deletes the collection with its documents and indexes. Does nothing if there is no such collection.
 
 <h2 id="collection-watch">Collection.watch</h2>
 

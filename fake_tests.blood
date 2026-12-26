@@ -266,6 +266,18 @@ test "a read reports why its second try failed" {
     }
 }
 
+test "dropping a collection that isn't there is fine, as it is since MongoDB 7" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let pets = fake.client().collection("app", "pets")
+        fake.reply("drop", .Error { code: 26, message: "ns not found" })
+        pets.drop()?
+        fake.reply("drop", .Error { code: 13, message: "not authorized" })
+        assert failure_of(try pets.drop()).code() == .Some(13)
+    }
+}
+
 test "a write that stops halfway says what it did" {
     provide { std.sys.Host } {
         let fake = mongo.Fake.new()?

@@ -376,19 +376,24 @@ pub enum Which {
     Known,
     /// The ones that didn't, or were never asked.
     Unknown,
-    /// All of them, unknown ones first.
+    /// All of them.
     Any,
 }
 
-/// Picks a server that hasn't been tried since `before_ns` and marks it as tried now.
+/// Picks a server that hasn't been tried since `before_ns` and marks it as tried now. The one that
+/// waited longest goes first, so one that never answers can't keep the others from being tried.
 pub fn Topology.next_check(mut t: Topology, which: Which, before_ns: u64, now_ns: u64) -> Option<mongo.Address> {
     let pick: Option<u64> = .None
     for i in 0..t.servers.len() {
         let due = t.servers[i].checked_ns == 0 || t.servers[i].checked_ns < before_ns
         let known = t.servers[i].is_known()
         if !due || (which is .Known && !known) || (which is .Unknown && known) { continue }
-        if pick is .None || !known { pick = .Some(i) }
-        if !known { break }
+        let sooner = match pick {
+            .None => true,
+            .Some(best) => t.servers[i].checked_ns < t.servers[best].checked_ns
+                || (t.servers[i].checked_ns == t.servers[best].checked_ns && !known && t.servers[best].is_known()),
+        }
+        if sooner { pick = .Some(i) }
     }
     let .Some(i) = pick else { return .None }
     t.servers[i].checked_ns = std.num.max(now_ns, 1)

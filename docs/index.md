@@ -10,7 +10,7 @@ permalink: /
 This example connects to a local MongoDB server, inserts a document and reads it back with [bson](https://infinitytmbots.github.io/bson.blood/).
 
 {: .warning }
-> **Not for production yet.** The driver uses Blood 0.0.21 for TLS and cryptography. Neither has been audited.
+> **Not for production yet.** The driver uses Blood 0.0.23 for TLS and cryptography. Neither has been audited.
 
 Tests cover MongoDB 7.0 standalone servers and replica sets. Atlas, sharded clusters and other versions remain [unverified](security-and-limits.html).
 
@@ -29,10 +29,10 @@ Package {
     name: "app"
     entry: "app.main"
     deps: [
-        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.1" } }
+        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.2" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.0" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.1" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]

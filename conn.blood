@@ -29,6 +29,9 @@ priv const READ_SIZE: u64 = 65_536
 /// The largest reply before the server has proved who it is. Real ones take a few kilobytes.
 priv const MAX_EARLY_REPLY: u64 = 1_048_576
 
+/// How long [[still_answers]] waits if there is no limit for connecting.
+priv const PROBE_MS: u64 = 10_000
+
 /// Connects to `address`, or to `fake` if there is one, and gets ready for commands.
 priv fn open_conn(address: Address, config: Config, roots: Option<tls.TrustStore>, fake: Option<FakeScript>, generation: u64, deadline: u64) -> Conn
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error } {
@@ -155,6 +158,40 @@ priv fn conn_ask(mut c: Conn, database: str, body: bson.Document, docs: Option<i
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
     c.send(database, body, docs, 0, deadline)?
     c.receive(lift, deadline)?
+}
+
+/// Like [[conn_ask]], but waits for as long as the server works on the command. A machine that froze
+/// or lost its network doesn't close its connections, so after each `heartbeat_ms` without a reply,
+/// a second connection checks that the server still answers.
+priv fn conn_await(
+    mut c: Conn, database: str, body: bson.Document, docs: Option<internal.wire.Sequence>, lift: bool, config: Config, roots: Option<tls.TrustStore>, deadline: u64,
+) -> internal.wire.Message
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error } {
+    c.send(database, body, docs, 0, deadline)?
+    if c.link.channel is .Fake { .. } { return c.receive(lift, deadline)? }
+    loop {
+        match move (try c.receive(lift, std.num.min(deadline, deadline_after(config.heartbeat_ms)))) {
+            .Ok(message) => break message,
+            .Err(e) => if !(e is .Timeout { .. }) || std.sys.Clock.now() >= deadline { fail e },
+        }
+        if !still_answers(c.link.address, config, roots, deadline) {
+            let _ = time_left(deadline, "waiting for ${c.link.address} to answer")?
+            fail network(c.link.address, "the server stopped answering")
+        }
+    }
+}
+
+/// Says hello on a new connection, without logging in. A server that accepts the connection and
+/// then refuses to talk, because it has too many for example, is still there.
+priv fn still_answers(address: Address, config: Config, roots: Option<tls.TrustStore>, deadline: u64) -> bool
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let limit = std.num.min(deadline, deadline_after(if config.connect_timeout_ms == 0 { PROBE_MS } else { config.connect_timeout_ms }))
+    let .Ok(fd) = move (try dial(address, limit)) else { return false }
+    let greeted: Result<(), Error> = try {
+        close_conn(move start_conn(move link_from_fd(address, move fd, roots, limit)?, Config { credentials: .None, ..config.clone() }, 0, limit)?)
+        .Ok(())
+    } catch { e => .Err(e) }
+    !(greeted is .Err(.Timeout { .. }))
 }
 
 /// Sends a command that the server must not answer.

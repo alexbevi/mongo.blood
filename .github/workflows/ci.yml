@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      BLOOD_VERSION: 0.0.21 # Keep in step with `toolchain` in package.blood.
+      BLOOD_VERSION: 0.0.23 # Keep in step with `toolchain` in package.blood.
       BLOOD_NO_VERDICT_CACHE: '1'
       MONGODB_SPECS: ${{ github.workspace }}/.mongodb-specs
     steps:
