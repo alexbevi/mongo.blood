@@ -190,6 +190,8 @@ priv fn check_out(c: Client, address: Address, wait: bool, deadline: u64) -> Opt
                     .Ok(conn) => break .Some(Lease { conn, ticket, fresh: true }),
                     .Err(e) => {
                         give_up(c, move ticket)
+                        // The operation still has time, so this says something about the server.
+                        if e is .Timeout { .. } && std.sys.Clock.now() < limit { fail network(address, "timed out connecting") }
                         fail e
                     },
                 }

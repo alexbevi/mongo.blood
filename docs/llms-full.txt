@@ -10,7 +10,7 @@ Source: https://mongo.bloodpkgs.org/
 
 This example connects to a local MongoDB server, inserts a document and reads it back with [bson](https://infinitytmbots.github.io/bson.blood/).
 
-> **Not for production yet.** The driver uses Blood 0.0.21 for TLS and cryptography. Neither has been audited.
+> **Not for production yet.** The driver uses Blood 0.0.23 for TLS and cryptography. Neither has been audited.
 
 Tests cover MongoDB 7.0 standalone servers and replica sets. Atlas, sharded clusters and other versions remain [unverified](https://mongo.bloodpkgs.org/security-and-limits.html).
 
@@ -29,10 +29,10 @@ Package {
     name: "app"
     entry: "app.main"
     deps: [
-        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.1" } }
+        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.2" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.0" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.1" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -119,7 +119,7 @@ fn connect_carefully(url: str) -> mongo.Client needs { mongo.Io } fails { mongo.
 }
 ```
 
-Set `timeout_ms`. Without it, an operation can wait for as long as the server stays silent.
+Set `timeout_ms`. Without it, an operation waits for as long as the server works on it. If the server stops answering altogether, the driver notices and the operation fails or is retried, by default within about 20 seconds.
 
 ## Options
 
@@ -523,7 +523,7 @@ Tests cover MongoDB 7.0 on standalone servers and replica sets. The wire version
 
 `mongodb://` uses plain text by default. Set `tls=true` to enable TLS. `mongodb+srv://` enables it by default. The driver checks the certificate and host name and never falls back to plain text. Invalid values for `tls`, `ssl` or `tlsCAFile` fail the connection.
 
-Blood 0.0.21 supports TLS 1.3 only. The runtime's TLS and cryptography are unaudited. Use a test deployment.
+Blood 0.0.23 supports TLS 1.3 only. The runtime's TLS and cryptography are unaudited. Use a test deployment.
 
 Set `authMechanism=SCRAM-SHA-256` to require that mechanism. Otherwise negotiation can select SCRAM-SHA-1. Empty, repeated or invalid mechanism settings fail. SCRAM-SHA-256 passwords must be printable ASCII because the driver lacks Unicode SASLprep.
 
@@ -901,7 +901,7 @@ pub fn Collection.drop_index(c: Collection, name: str) needs { Io } fails { Erro
 pub fn Collection.drop(c: Collection) needs { Io } fails { Error }
 ```
 
-Deletes the collection with its documents and indexes.
+Deletes the collection with its documents and indexes. Does nothing if there is no such collection.
 
 ## Collection.watch
 
@@ -1078,7 +1078,8 @@ pub struct Config {
     pub max_pool_size: u64 = 100,
     /// Close a connection that was idle this long. 0 keeps them.
     pub max_idle_time_ms: u64 = 0,
-    /// Look at the servers again when the last look is older than this.
+    /// Look at the servers again when the last look is older than this, and check on a server that
+    /// takes longer than this to reply.
     pub heartbeat_ms: u64 = 10_000,
     /// Servers this much slower than the fastest still share the reads.
     pub local_threshold_ms: u64 = 15,

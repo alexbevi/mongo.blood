@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+For Blood 0.0.23.
+
+- Uses `bson` v0.1.2. If your `package.blood` lists `bson`, change its tag to `v0.1.2` too, or `blood pkg lock` fails.
+- A server that can't be reached no longer keeps the client from trying the others.
+- A server that freezes or drops off the network is noticed even without `timeoutMS`. Before, an operation could wait forever.
+- With `timeoutMS`, each batch of a cursor now has the whole limit to itself, as documented. Before, the server counted all batches together.
+- `Collection.drop` succeeds if there is no such collection. Before, it failed on MongoDB 6 and older.
+
 ## 0.2.0
 
 For Blood 0.0.21.

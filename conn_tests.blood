@@ -206,3 +206,25 @@ test "legacy handshake switches to hello only after negotiation" {
         }
     }
 }
+
+/// Runs a command without a time limit against a server that said hello and then froze. The system
+/// still accepts connections for it.
+priv fn ask_frozen(config: Config) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let address = Address { host: "127.0.0.1", port: std.sys.Net.local_port(listener)? }
+    let link = open_link(address, .None, NO_DEADLINE)?
+    let server = try { std.sys.Net.accept(listener)? } catch { e => { close_link(move link); fail e } }
+    defer std.sys.Net.close_quiet(move server)
+    try { std.sys.Net.send(server, reply_bytes(1, hello_reply())?)? } catch { e => { close_link(move link); fail e } }
+    let conn = start_conn(move link, config, 0, NO_DEADLINE)?
+    defer close_conn(move conn)
+    if (try conn_await(mut conn, "app", bson.doc().with("ping", 1i32), .None, false, config, .None, NO_DEADLINE)) is .Err(e) { "${e is .Network { .. }} ${conn_is_clean(conn)} $e" } else { "ok" }
+}
+
+test "a server that froze is noticed even without a time limit" {
+    provide { std.sys.Host } {
+        let said = ask_frozen(Config { heartbeat_ms: 500, connect_timeout_ms: 300, ..plain_config() })?
+        assert said.starts_with("true false 127.0.0.1:") && said.ends_with(": the server stopped answering")
+    }
+}

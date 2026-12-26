@@ -95,6 +95,17 @@ test "while an operation waits, every server is asked again, unknown ones first"
     assert t.next_check(.Known, 3000, 3000) is .Some(_)
 }
 
+test "a server that never answers doesn't keep the others from being asked" {
+    let t = mongo.internal.topology.Topology.new(config("mongodb://dead,a,b/?replicaSet=rs")?)
+    let asked = [(t.next_check(.Any, now - 500, now) ?? at("none")).host.clone() for now in [1000u64, 2000, 3000, 4000]]
+    assert asked == ["dead", "a", "b", "dead"]
+    // The same goes for known servers, one of which may have become the primary.
+    seen(mut t, "a", hello_secondary(["dead:27017", "a:27017", "b:27017"]))
+    seen(mut t, "b", hello_secondary(["dead:27017", "a:27017", "b:27017"]))
+    let again = [(t.next_check(.Any, now - 500, now) ?? at("none")).host.clone() for now in [5000u64, 6000, 7000]]
+    assert again == ["a", "b", "dead"]
+}
+
 test "a wrong replica set name is explained" {
     let t = mongo.internal.topology.Topology.new(config("mongodb://a/?replicaSet=other")?)
     seen(mut t, "a", hello_primary(["a:27017"]))

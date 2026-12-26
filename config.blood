@@ -140,7 +140,8 @@ pub struct Config {
     pub max_pool_size: u64 = 100,
     /// Close a connection that was idle this long. 0 keeps them.
     pub max_idle_time_ms: u64 = 0,
-    /// Look at the servers again when the last look is older than this.
+    /// Look at the servers again when the last look is older than this, and check on a server that
+    /// takes longer than this to reply.
     pub heartbeat_ms: u64 = 10_000,
     /// Servers this much slower than the fastest still share the reads.
     pub local_threshold_ms: u64 = 15,

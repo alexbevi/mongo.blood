@@ -44,7 +44,7 @@ fn connect_carefully(url: str) -> mongo.Client needs { mongo.Io } fails { mongo.
 }
 ```
 
-Set `timeout_ms`. Without it, an operation can wait for as long as the server stays silent.
+Set `timeout_ms`. Without it, an operation waits for as long as the server works on it. If the server stops answering altogether, the driver notices and the operation fails or is retried, by default within about 20 seconds.
 
 ## Options
 
