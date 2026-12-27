@@ -116,20 +116,25 @@ priv fn Conn.log_in(mut c: Conn, login: Credentials, hello: bson.Document, deadl
     let start = bson.doc()
         .with("saslStart", 1i32)
         .with("mechanism", if mechanism is .ScramSha256 { "SCRAM-SHA-256" } else { "SCRAM-SHA-1" })
-        .with("payload", bson.Binary.new(std.bytes.of_str(first)))
+        .with_value("payload", login_payload(move first))
         .with("options", bson.doc().with("skipEmptyExchange", true))
     let reply = c.sasl(login, start, deadline)?
     let id = reply.get<bson.Value>("conversationId") ?? bson.Value.Int32(1)
     let answer = proof.respond(payload(reply)?)?
-    reply = c.sasl(login, next_step(id, answer), deadline)?
+    reply = c.sasl(login, next_step(id, move answer), deadline)?
     proof.verify(payload(reply)?)?
     // Servers that ignore `skipEmptyExchange` want one more empty message.
     if !(reply.get<bool>("done") ?? false) { reply = c.sasl(login, next_step(id, ""), deadline)? }
     if !(reply.get<bool>("done") ?? false) { fail .Auth("the server didn't finish the login") }
 }
 
-priv fn next_step(id: bson.Value, message: str) -> bson.Document {
-    bson.doc().with("saslContinue", 1i32).with("conversationId", id).with("payload", bson.Binary.new(std.bytes.of_str(message)))
+priv fn login_payload(move message: str) -> bson.Value {
+    .Binary(bson.Binary.new(std.text.into_bytes(move message).into_vec()))
+}
+
+priv fn next_step(id: bson.Value, move message: str) -> bson.Document {
+    bson.doc().with("saslContinue", 1i32).with("conversationId", id)
+        .with_value("payload", login_payload(move message))
 }
 
 priv fn payload(reply: bson.Document) -> str from {} fails { Error } {

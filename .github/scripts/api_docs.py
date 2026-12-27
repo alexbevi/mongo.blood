@@ -141,6 +141,7 @@ def for_agents(pages):
     for name, text in [(p.name, p.read_text()) for p in (ROOT / "docs").glob("*.md")] + [(f"reference/{n}", t) for n, t in pages.items()]:
         head, body = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S).groups()
         field = lambda key: (re.search(rf'^{key}: "?([^"\n]+)"?$', head, re.M) or ["", ""])[1]
+        body = body.replace("{% include benchmarks.html %}", "")
         body = re.sub(r"<!--.*?-->|\{% (?:end)?raw %\}|^\{: [^\n]*\}$|<a id=[^>]*></a>", "", body, flags=re.S | re.M)
         body = re.sub(r"<h2[^>]*>(.*?)</h2>", r"## \1", body)
         here = f"{site}/reference/" if name.startswith("reference/") else f"{site}/"

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2
+
+For Blood 0.0.25. The public API is unchanged.
+
+- Updated the connection pool, Snappy and TLS packages to Blood 0.0.25.
+- Updated `bson` to `v0.1.3`. If your `package.blood` lists `bson` directly, use the same tag.
+- Numeric URI options and DNS labels are checked without copying their bytes. Login messages hand their buffers to BSON.
+- Added [benchmarks](benchmarks/README.md) against the official Rust, Go, Node.js and Python drivers, with an interactive chart on the [homepage](https://mongo.bloodpkgs.org/#benchmarks).
+
 ## 0.2.1
 
 For Blood 0.0.23.

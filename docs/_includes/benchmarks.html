@@ -1,0 +1,18 @@
+<div class="bench" role="radiogroup" aria-label="MongoDB operation">
+  {% for chart in site.data.benchmarks %}
+  <input type="radio" name="operation" id="bench-{{ chart.operation }}" aria-controls="results-{{ chart.operation }}"{% if forloop.first %} checked{% endif %}>
+  <label for="bench-{{ chart.operation }}">{{ chart.operation | capitalize }}</label>
+  <figure id="results-{{ chart.operation }}">
+    <figcaption><strong>Operations per second</strong> · {{ chart.description }}</figcaption>
+    <ul role="list">
+      {% for row in chart.rows %}
+      <li{% if row.driver == "mongo.blood" %} class="ours"{% endif %}>
+        <span>{{ row.driver }}</span>
+        <span class="bench-track" aria-hidden="true"><span style="width: {{ row.width }}%"></span></span>
+        <span class="bench-value">{{ row.value }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </figure>
+  {% endfor %}
+</div>
