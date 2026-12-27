@@ -1,0 +1,5 @@
+.build/
+.venv/
+node/node_modules/
+rust/target/
+__pycache__/

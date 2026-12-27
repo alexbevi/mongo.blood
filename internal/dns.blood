@@ -23,7 +23,8 @@ priv fn bad(why: str) -> mongo.Error { .Config("the DNS lookup for mongodb+srv:/
 /// True for one label of a host name: letters, digits, `-` and `_`.
 priv fn is_label(label: str) -> bool {
     if label.is_empty() || label.len() > 63 { return false }
-    for b in std.bytes.of_str(label) { if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return false } }
+    let bytes: [u8] = label
+    for b in bytes { if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return false } }
     true
 }
 

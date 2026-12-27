@@ -7,12 +7,18 @@ permalink: /
 
 # mongo
 
-This example connects to a local MongoDB server, inserts a document and reads it back with [bson](https://infinitytmbots.github.io/bson.blood/).
+This example connects to a local MongoDB server, inserts a document and reads it back with [bson](https://bson.bloodpkgs.org/).
 
 {: .warning }
-> **Not for production yet.** The driver uses Blood 0.0.23 for TLS and cryptography. Neither has been audited.
+> **Not for production yet.** The driver uses Blood 0.0.25 for TLS and cryptography. Neither has been audited.
 
 Tests cover MongoDB 7.0 standalone servers and replica sets. Atlas, sharded clusters and other versions remain [unverified](security-and-limits.html).
+
+## Benchmarks
+
+{% include benchmarks.html %}
+
+Median of five rounds against a local MongoDB server, one operation at a time. Background load varied between rounds. [Full results and methodology](https://github.com/infinitytmbots/mongo.blood/tree/main/benchmarks)
 
 ## Install
 
@@ -29,10 +35,10 @@ Package {
     name: "app"
     entry: "app.main"
     deps: [
-        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.2" } }
+        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.3" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.1" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]

@@ -1,0 +1,55 @@
+namespace bench
+
+pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let client = mongo.Client.connect(args[0])?
+        defer client.close()
+        let db = client.database("bench")
+        let rows = db.collection("rows")
+        let writes = db.collection("writes")
+        let payload = "x".repeat(1024)
+        for name in ["ping", "find", "insert", "update", "scan"] {
+            let n = std.num.parse_u64(if name == "scan" { args[2] } else { args[1] })?
+            let times: Vec<u64> = []
+            for i in 0u64..n {
+                let id = (i % 256).to_i32()
+                let start = std.sys.Clock.now()
+                match name {
+                    "ping" => { let _ = db.run_command(bson.doc().with("ping", 1i32))? },
+                    "find" => {
+                        let found: Option<bson.Document> = rows.find_one(bson.doc().with("_id", id))?
+                        if found is .Some(row) {
+                            if row.get<i32>("_id")? != id || row.get<str>("payload")?.len() != 1024 {
+                                fail mongo.Error.Argument("wrong row")
+                            }
+                        } else { fail mongo.Error.Argument("missing row") }
+                    },
+                    "insert" => { let _ = writes.insert_one(bson.doc().with("_id", i.to_i32()).with("payload", payload))? },
+                    "update" => {
+                        let result = rows.update_one(bson.doc().with("_id", id), bson.doc().with(r"$inc", bson.doc().with("count", 1i32)))?
+                        if result.modified != 1 { fail mongo.Error.Argument("missing update") }
+                    },
+                    "scan" => {
+                        let cursor = rows.find(bson.doc(), mongo.FindOptions {
+                            sort: bson.doc().with("_id", 1i32), limit: 256, batch_size: 64,
+                        })?
+                        defer cursor.close()
+                        let seen = 0i32
+                        while cursor.next<bson.Document>()? is .Some(row) {
+                            if row.get<i32>("_id")? != seen || row.get<str>("payload")?.len() != 1024 {
+                                fail mongo.Error.Argument("wrong row")
+                            }
+                            seen += 1
+                        }
+                        if seen != 256 { fail mongo.Error.Argument("short scan") }
+                    },
+                    _ => fail mongo.Error.Argument("unknown case"),
+                }
+                times.push(std.sys.Clock.now() - start)
+            }
+            let samples = std.text.join(["$t" for t in times], " ")
+            std.sys.Stdio.write_out("$name $samples\n")?
+        }
+    }
+}

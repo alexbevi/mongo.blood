@@ -1,0 +1,157 @@
+[
+  {
+    "operation": "find",
+    "description": "Read one document by its indexed ID.",
+    "rows": [
+      {
+        "driver": "mongo.blood",
+        "value": "26,634",
+        "width": 100.0
+      },
+      {
+        "driver": "Go",
+        "value": "22,864",
+        "width": 85.8
+      },
+      {
+        "driver": "Rust",
+        "value": "17,331",
+        "width": 65.1
+      },
+      {
+        "driver": "Node.js",
+        "value": "14,579",
+        "width": 54.7
+      },
+      {
+        "driver": "PyMongo",
+        "value": "14,469",
+        "width": 54.3
+      }
+    ]
+  },
+  {
+    "operation": "insert",
+    "description": "Insert one document and wait for acknowledgement.",
+    "rows": [
+      {
+        "driver": "mongo.blood",
+        "value": "22,071",
+        "width": 100.0
+      },
+      {
+        "driver": "Node.js",
+        "value": "21,218",
+        "width": 96.1
+      },
+      {
+        "driver": "Go",
+        "value": "19,874",
+        "width": 90.0
+      },
+      {
+        "driver": "Rust",
+        "value": "18,724",
+        "width": 84.8
+      },
+      {
+        "driver": "PyMongo",
+        "value": "18,114",
+        "width": 82.1
+      }
+    ]
+  },
+  {
+    "operation": "update",
+    "description": "Increment a counter in one document by ID.",
+    "rows": [
+      {
+        "driver": "mongo.blood",
+        "value": "22,655",
+        "width": 100.0
+      },
+      {
+        "driver": "Node.js",
+        "value": "18,433",
+        "width": 81.4
+      },
+      {
+        "driver": "Go",
+        "value": "17,972",
+        "width": 79.3
+      },
+      {
+        "driver": "Rust",
+        "value": "16,954",
+        "width": 74.8
+      },
+      {
+        "driver": "PyMongo",
+        "value": "15,272",
+        "width": 67.4
+      }
+    ]
+  },
+  {
+    "operation": "scan",
+    "description": "Read 256 documents in four batches of 64.",
+    "rows": [
+      {
+        "driver": "mongo.blood",
+        "value": "2,689",
+        "width": 100.0
+      },
+      {
+        "driver": "PyMongo",
+        "value": "2,040",
+        "width": 75.9
+      },
+      {
+        "driver": "Rust",
+        "value": "1,751",
+        "width": 65.1
+      },
+      {
+        "driver": "Go",
+        "value": "1,246",
+        "width": 46.3
+      },
+      {
+        "driver": "Node.js",
+        "value": "1,212",
+        "width": 45.1
+      }
+    ]
+  },
+  {
+    "operation": "ping",
+    "description": "Send a ping and wait for the server to reply.",
+    "rows": [
+      {
+        "driver": "mongo.blood",
+        "value": "32,941",
+        "width": 100.0
+      },
+      {
+        "driver": "Go",
+        "value": "29,529",
+        "width": 89.6
+      },
+      {
+        "driver": "Rust",
+        "value": "23,508",
+        "width": 71.4
+      },
+      {
+        "driver": "PyMongo",
+        "value": "21,370",
+        "width": 64.9
+      },
+      {
+        "driver": "Node.js",
+        "value": "21,250",
+        "width": 64.5
+      }
+    ]
+  }
+]
