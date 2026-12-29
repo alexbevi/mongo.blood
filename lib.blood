@@ -28,4 +28,4 @@ pub bundle Io = {
 }
 
 /// This package's version, as servers see it in their logs.
-priv const VERSION: str = "0.2.2"
+priv const VERSION: str = "0.2.3"

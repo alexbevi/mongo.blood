@@ -5,7 +5,7 @@ MongoDB driver for [Blood](https://blood-lang.org/). A single `mongo.Client` sha
 [Documentation](https://mongo.bloodpkgs.org/) · [API reference](docs/reference/index.md) · [Integration tests](#testing) · [Benchmarks](#benchmarks) · [Changelog](CHANGELOG.md)
 
 > [!WARNING]
-> **Not for production yet.** The driver relies on the unaudited TLS and cryptography in Blood 0.0.25 for encryption and authentication.
+> **Not for production yet.** The driver relies on the unaudited TLS and cryptography in Blood 0.0.26 for encryption and authentication.
 
 Tested with MongoDB 7.0 on standalone servers and replica sets. Atlas, sharded deployments and other MongoDB versions remain unverified. [See the limits](#limits).
 
@@ -24,10 +24,10 @@ Package {
     name: "app"
     entry: "app.main"
     deps: [
-        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.3" } }
+        Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.4" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.2" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.3" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -165,3 +165,5 @@ Run `blood pkg lock` once, then `blood check`, `blood lint *.blood internal/*.bl
 > Set `MONGO_TEST_URL` manually only for a **disposable deployment**. The [live tests](live_tests.blood) write and drop databases named `blood_mongo_*`, configure failpoints and can force a primary stepdown on replica sets with at least three members.
 
 [Issues](https://github.com/infinitytmbots/mongo.blood/issues) · [MIT license](LICENSE) · Independent of MongoDB and the Blood team.
+
+mongo.blood operates solely on a non-profit basis. The license lets you use it for anything, also commercially.

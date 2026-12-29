@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+For Blood 0.0.26 and its connection pool, Snappy and TLS packages. The public API is unchanged.
+
+- Updated `bson` to `v0.1.4`. If your `package.blood` lists `bson` directly, use the same tag.
+
 ## 0.2.2
 
 For Blood 0.0.25. The public API is unchanged.
