@@ -44,7 +44,7 @@ priv fn requests(server: std.os.Fd) -> Vec<bson.Document> needs { std.sys.Net } 
 
 /// A connection past its handshake, and the server's end of it.
 priv fn connected(config: Config) -> (Conn, std.os.Fd)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error, std.sys.IoError } {
     let hello = reply_bytes(1, hello_reply())?
     let (client, server) = sim_pair()?
     errdefer std.sys.Net.close_quiet(move server)
@@ -54,7 +54,7 @@ priv fn connected(config: Config) -> (Conn, std.os.Fd)
 }
 
 test "a connection says hello, then sends commands and reads replies" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let (conn, server) = connected(Config { app_name: "till", ..plain_config() })?
         defer std.sys.Net.close_quiet(move server)
         defer close_conn(move conn)
@@ -73,7 +73,7 @@ test "a connection says hello, then sends commands and reads replies" {
 
 /// Sends `bytes` as the answer to a command, and returns the error it causes.
 priv fn answer_with(bytes: Vec<u8>, hang_up: bool) -> (str, bool)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error, std.sys.IoError } {
     let (conn, server) = connected(plain_config())?
     defer close_conn(move conn)
     std.sys.Net.send(server, bytes) ?? ()
@@ -84,7 +84,7 @@ priv fn answer_with(bytes: Vec<u8>, hang_up: bool) -> (str, bool)
 }
 
 test "a connection that fails in the middle of a message is never used again" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let good = reply_bytes(2, bson.doc().with("ok", 1i32))?
         assert answer_with(good, false)? == ("ok", true)
         assert answer_with(good.view_of()[0..20].to_vec(), true)? == ("sim:1: the server closed the connection", false)
@@ -102,7 +102,7 @@ test "a connection that fails in the middle of a message is never used again" {
 }
 
 test "a command that can't be encoded leaves the connection usable" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let (conn, server) = connected(plain_config())?
         defer std.sys.Net.close_quiet(move server)
         defer close_conn(move conn)
@@ -115,7 +115,7 @@ test "a command that can't be encoded leaves the connection usable" {
 
 /// Logs in against a server that sends `replies` after its hello.
 priv fn login_with(hello: bson.Document, replies: Vec<bson.Document>) -> (str, Vec<bson.Document>)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error, std.sys.IoError } {
     let script = reply_bytes(1, hello)?
     for i in 0..replies.len() { script.push_bytes(reply_bytes((i + 2).to_u32(), replies[i])?) }
     let config = Config { credentials: .Some(Credentials { username: "ada", password: "hunter2" }), ..plain_config() }
@@ -131,7 +131,7 @@ priv fn login_with(hello: bson.Document, replies: Vec<bson.Document>) -> (str, V
 }
 
 test "login picks the strongest mechanism the server offers and never sends the password" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let both = hello_reply().with("saslSupportedMechs", bson.array(["SCRAM-SHA-1", "SCRAM-SHA-256"]))
         let refused = bson.doc().with("ok", 0i32).with("code", 18i32).with("codeName", "AuthenticationFailed").with("errmsg", "Authentication failed for user ada.")
         let (said, sent) = login_with(both, [refused.clone()])?
@@ -145,14 +145,14 @@ test "login picks the strongest mechanism the server offers and never sends the 
 }
 
 test "before login, a huge reply is refused" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let big = hello_reply().with("padding", "x".repeat(1_100_000))
         assert login_with(big, [])?.0.contains("is out of range")
     }
 }
 
 test "a server that skips the proof isn't trusted" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let done = bson.doc().with("ok", 1i32).with("done", true).with("conversationId", 1i32).with("payload", bson.Binary.new([]))
         assert login_with(hello_reply(), [done])?.0 == "MongoDB login failed: the server's first SCRAM message is malformed"
         assert login_with(hello_reply(), [bson.doc().with("ok", 1i32)])?.0 == "MongoDB login failed: the server's reply has no payload"
@@ -160,7 +160,7 @@ test "a server that skips the proof isn't trusted" {
 }
 
 test "commands are compressed once both sides agree, but logins never are" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let hello = reply_bytes(1, hello_reply().with("compression", bson.array(["zlib", "zstd"])))?
         let (client, server) = sim_pair()?
         defer std.sys.Net.close_quiet(move server)
@@ -189,7 +189,7 @@ priv fn opcode_sent(server: std.os.Fd) -> i32 needs { std.sys.Net } fails { std.
 }
 
 test "legacy handshake switches to hello only after negotiation" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed } {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         for modern in [false, true] {
             let greeting = reply_bytes(1, hello_reply().with("helloOk", modern))?
             let (client, server) = sim_pair()?
@@ -209,7 +209,7 @@ test "legacy handshake switches to hello only after negotiation" {
 
 /// Runs a command without a time limit against a server that said hello and then froze. The system
 /// still accepts connections for it.
-priv fn ask_frozen(config: Config) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
+priv fn ask_frozen(config: Config) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error, std.sys.IoError } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
     defer std.sys.Net.close_quiet(move listener)
     let address = Address { host: "127.0.0.1", port: std.sys.Net.local_port(listener)? }
@@ -223,8 +223,21 @@ priv fn ask_frozen(config: Config) -> str needs { std.sys.Net, std.sys.Dns, std.
 }
 
 test "a server that froze is noticed even without a time limit" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let said = ask_frozen(Config { heartbeat_ms: 500, connect_timeout_ms: 300, ..plain_config() })?
         assert said.starts_with("true false 127.0.0.1:") && said.ends_with(": the server stopped answering")
+    }
+}
+
+test "asking for TLS from an app that provides tls.Disabled fails with a clear reason" {
+    provide { std.sys.Host, tls.Disabled } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let refused = match move (try Client.connect("mongodb://127.0.0.1:$port/?tls=true")) {
+            .Ok(client) => { client.close(); false },
+            .Err(e) => e is .Tls { reason, .. } && reason.contains("tls.Disabled"),
+        }
+        assert refused
     }
 }

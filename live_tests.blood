@@ -30,7 +30,7 @@ priv fn live() -> Option<mongo.Client> needs { mongo.Io, std.sys.Env } fails { m
 }
 
 test "live: insert, find, update and delete" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let people = client.collection(TEST_DB, "crud")
@@ -71,7 +71,7 @@ priv fn first_five(numbers: mongo.Collection) -> (Vec<i32>, i64) needs { mongo.I
 }
 
 test "live: a cursor fetches batches, stops early, and reads into structs" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let numbers = client.collection(TEST_DB, "cursor")
@@ -95,7 +95,7 @@ test "live: a cursor fetches batches, stops early, and reads into structs" {
 }
 
 test "live: results can be read in place, across batches" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let numbers = client.collection(TEST_DB, "in_place")
@@ -116,7 +116,7 @@ test "live: results can be read in place, across batches" {
 }
 
 test "live: errors say what failed, and unique indexes hold" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let users = client.collection(TEST_DB, "errors")
@@ -155,7 +155,7 @@ test "live: errors say what failed, and unique indexes hold" {
 }
 
 test "live: find and change in one step" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let jobs = client.collection(TEST_DB, "modify")
@@ -174,7 +174,7 @@ test "live: find and change in one step" {
 }
 
 test "live: many documents and big documents are split into as many messages as needed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let big = client.collection(TEST_DB, "big")
@@ -232,7 +232,7 @@ priv fn count_together(url: str) -> i32 needs { mongo.Io, std.tasks.Tasks } fail
 }
 
 test "live: tasks share one client and its pool" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.PoolTasks } {
         let url = std.sys.Env.var("MONGO_TEST_URL")
         let counted = if url is .Some(u) { count_together(u)? } else { 200 }
         assert counted == 200
@@ -240,7 +240,7 @@ test "live: tasks share one client and its pool" {
 }
 
 test "live: unacknowledged writes, concerns and time limits" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let log = client.collection(TEST_DB, "concerns")
@@ -280,7 +280,7 @@ test "live: unacknowledged writes, concerns and time limits" {
 }
 
 test "live: names of databases and collections" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let db = client.database("blood_mongo_names")
@@ -307,7 +307,7 @@ priv fn move_money(accounts: mongo.Collection, amount: i64) needs { mongo.Io } f
 }
 
 test "live: a transaction happens completely or not at all" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         if !client.database("admin").run_command(bson.doc().with("hello", 1i32))?.contains("setName") { return }
@@ -435,7 +435,7 @@ priv fn commits_survive_faults(client: mongo.Client) needs { mongo.Io, std.test.
 }
 
 test "live: reads can go to a secondary, and writes survive a new primary" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let hello = client.database("admin").run_command(bson.doc().with("hello", 1i32))?
@@ -464,7 +464,7 @@ test "live: reads can go to a secondary, and writes survive a new primary" {
 }
 
 test "live: every operation takes the server's other options" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         let db = client.database(TEST_DB)
@@ -511,7 +511,7 @@ priv fn balance(client: mongo.Client, from: str, id: str) -> i64 needs { mongo.I
 }
 
 test "live: a transaction block commits or undoes everything" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         if !is_replica_set(client)? { return }
@@ -590,7 +590,7 @@ priv fn next_names(mut stream: mongo.ChangeStream, n: u64) -> Vec<str> needs { m
 priv const WATCH_DB: str = "blood_mongo_watch"
 
 test "live: a change stream reports changes, and carries on after a break" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live()? else { return }
         defer client.close()
         if !is_replica_set(client)? { return }
@@ -654,7 +654,7 @@ priv const APP: str = "blood-faults"
 
 /// A server holds one planned fault at a time, so these run one after another.
 test "live: faults" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(client) = move live_as(APP)? else { return }
         defer client.close()
         // Only servers started with enableTestCommands can do this.
@@ -689,7 +689,7 @@ test "live: faults" {
 }
 
 test "live: writes must meet their concern and transactions require acknowledgements" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let .Some(url) = test_url()? else { return }
         let config = mongo.Config.from_url(url)?
         config.write_concern = mongo.WriteConcern { w: .Some(.Nodes(0)) }
@@ -720,7 +720,7 @@ test "live: writes must meet their concern and transactions require acknowledgem
 namespace mongo
 
 test "live: a saturated pool respects the operation deadline" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let url = std.sys.Env.var("MONGO_TEST_URL")
         assert url is .Some(_) || std.sys.Env.var("MONGO_TEST_REQUIRE_FAULTS") is .None
         let .Some(url) = url else { return }

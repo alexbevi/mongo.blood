@@ -23,7 +23,7 @@ priv fn rename(client: mongo.Client, id: i32, name: str) -> str needs { mongo.Io
 priv fn updated(n: i32) -> mongo.FakeReply { .Document(bson.doc().with("n", n).with("nModified", n)) }
 
 test "a fake server answers as told, and remembers what it was asked" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         fake.reply("find", .Documents([bson.doc().with("_id", 7i32).with("name", "Rex")]))
@@ -44,7 +44,7 @@ test "a fake server answers as told, and remembers what it was asked" {
 }
 
 test "a fake server takes inserts, and says so when it has no answer" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -59,7 +59,7 @@ test "a fake server takes inserts, and says so when it has no answer" {
 }
 
 test "replies wait for their own command, and are used in order" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -73,7 +73,7 @@ test "replies wait for their own command, and are used in order" {
 }
 
 test "a cursor can be read in place" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let orders = fake.client().collection("app", "orders")
@@ -92,7 +92,7 @@ test "a cursor can be read in place" {
 }
 
 test "a cursor walks from batch to batch, and mixes both ways of reading" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -110,7 +110,7 @@ test "a cursor walks from batch to batch, and mixes both ways of reading" {
 }
 
 test "a cursor requires the right batch for each command" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -137,7 +137,7 @@ priv fn hire(s: mongo.Session) -> i32 needs { mongo.Io } fails { mongo.Error } {
 }
 
 test "transactions work on a fake server, retries included" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let session = fake.client().start_session()?
@@ -153,7 +153,7 @@ test "transactions work on a fake server, retries included" {
 }
 
 test "change streams work on a fake server" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let event = bson.doc().with("_id", bson.doc().with("_data", "a1")).with("operationType", "insert")
@@ -173,7 +173,7 @@ test "change streams work on a fake server" {
 }
 
 test "a write result that cannot be decoded is distinct from a write that never left" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -187,7 +187,7 @@ test "a write result that cannot be decoded is distinct from a write that never 
 }
 
 test "a lost connection leaves the outcome open only if the write had left" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -219,7 +219,7 @@ priv fn refusal(code: i32, labels: Vec<str>) -> mongo.FakeReply {
 }
 
 test "database names and an abort are tried again after a broken connection" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         fake.reply("listDatabases", .Disconnect)
@@ -241,7 +241,7 @@ test "database names and an abort are tried again after a broken connection" {
 }
 
 test "batchSize is one more than limit if both are equal" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         for (limit, batch, sent) in [(4u64, 4u32, 5i64), (4, 3, 3), (4, 5, 5), (0, 4, 4)] {
@@ -255,7 +255,7 @@ test "batchSize is one more than limit if both are equal" {
 }
 
 test "a second try that did nothing leaves the first failure standing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         // MongoDB 4.2 sends no labels. Newer servers say that the second try wrote nothing.
         for second in [refusal(10107, []), refusal(91, ["RetryableWriteError", "NoWritesPerformed"])] {
             let fake = mongo.Fake.new()?
@@ -269,7 +269,7 @@ test "a second try that did nothing leaves the first failure standing" {
 }
 
 test "a failed retry keeps the first reply's counts and statement positions" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -292,7 +292,7 @@ test "a failed retry keeps the first reply's counts and statement positions" {
 }
 
 test "a read reports why its second try failed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         fake.reply("find", .Disconnect)
@@ -303,7 +303,7 @@ test "a read reports why its second try failed" {
 }
 
 test "dropping a collection that isn't there is fine, as it is since MongoDB 7" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -315,7 +315,7 @@ test "dropping a collection that isn't there is fine, as it is since MongoDB 7" 
 }
 
 test "a write that stops halfway says what it did" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let pets = fake.client().collection("app", "pets")
@@ -340,7 +340,7 @@ priv fn count_in_tasks(client: mongo.Client) -> Vec<u64> needs { mongo.Io, std.t
 }
 
 test "tasks can share a fake server" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, std.tasks.PoolTasks } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         for _ in 0u64..8 { fake.reply("count", .Document(bson.doc().with("n", 3i32))) }

@@ -93,7 +93,7 @@ priv fn tour(url: str) -> str needs { mongo.Io } fails { mongo.Error, bson.Error
 }
 
 test "live: README examples" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let url = std.sys.Env.var("MONGO_TEST_URL")
         let said = if url is .Some(u) { tour(u)? } else { "fine" }
         assert said == "fine"

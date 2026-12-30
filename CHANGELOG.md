@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0
+
+For Blood 0.0.28. **Breaking:** `mongo.Io` includes `tls.Tls`, which `std.sys.Host` doesn't provide. Every app has to choose a TLS layer in `main` and in its tests.
+
+Before:
+
+```rust
+provide { std.sys.Host } {
+```
+
+After:
+
+```rust
+provide { std.sys.Host, tls.Unaudited } {
+```
+
+- Use `tls.Disabled` instead where nothing uses TLS, such as tests with `mongo.Fake`.
+- In `package.blood`, add `Dep { name: "tls", source: .Blood, caps: [.Fs] }`. Remove the grant for `["mongo", "tls"]`, and add `source: .Blood` to the one for `["mongo", "tls.io"]`.
+- Connecting with TLS while the app provides `tls.Disabled` fails with an error that says so.
+
 ## 0.2.4
 
 For Blood 0.0.26. Fixes found with MongoDB's shared driver tests. The public API is unchanged.

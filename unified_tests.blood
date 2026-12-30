@@ -1043,7 +1043,7 @@ priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.E
 
 /// `MONGO_TEST_ONLY` limits the run to tests whose file name or description contains it.
 test "MongoDB's shared driver tests (set MONGODB_SPECS and MONGO_TEST_SHARED_URL to run)" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let (url, root) = (std.sys.Env.var("MONGO_TEST_SHARED_URL"), std.sys.Env.var("MONGODB_SPECS"))
         assert url is .None || root is .Some(_)
         let failed = if url is .Some(server) && root is .Some(path) {

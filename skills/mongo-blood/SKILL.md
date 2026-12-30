@@ -15,7 +15,7 @@ Blood's TLS and cryptography are unaudited, so the driver isn't ready for produc
 
 ## Set up
 
-Put this in `package.blood` and run `blood pkg lock`. `bson` is there because your code builds documents. The `caps` and `grants` are for reading certificates and opening connections, and `blood pkg lock` fails without them.
+Put this in `package.blood` and run `blood pkg lock`. `bson` is there because your code builds documents, and `tls` because `main` and tests name a TLS layer. The `caps` and `grants` are for reading certificates and opening connections, and `blood pkg lock` fails without them.
 
 ```rust
 Package {
@@ -25,13 +25,13 @@ Package {
         Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.4" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.4" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.3.0" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     grants: [
-        Grant { via: ["mongo", "tls"], caps: [.Fs] }
-        Grant { via: ["mongo", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["mongo", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
 }
 ```
@@ -59,7 +59,7 @@ fn visit(users: mongo.Collection, id: str, name: str) -> Option<User> needs { mo
 }
 
 pub fn main() fails { std.sys.IoError, mongo.Error } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let client = mongo.Client.connect(std.sys.Env.var("MONGODB_URL") ?? "mongodb://localhost:27017")?
         defer client.close()
         let users = client.collection("app", "users")
@@ -68,6 +68,7 @@ pub fn main() fails { std.sys.IoError, mongo.Error } {
 }
 ```
 
+- `main` picks the TLS layer. These examples use `tls.Unaudited`, Blood's own TLS. `tls.Disabled` refuses TLS, for plaintext servers and tests. Blood also has `tls.awslc`, an early layer over AWS-LC. It is native code, so its `Dep` needs `allow_ffi: true`. Provide `tls.awslc.Sys` and `tls.awslc.Live`. The driver's TLS test passes with it, but CI doesn't run that.
 - Create one client at startup and share it between tasks. It has a connection pool. Never connect per request.
 - The connection string contains a password. Read it from the environment, and never print it or commit it.
 - Set a time limit with `?timeoutMS=5000` in the connection string. Without one, queries have no time limit.
@@ -172,7 +173,7 @@ fn transfer(client: mongo.Client, from: str, to: str, points: i64) needs { mongo
 
 ```rust
 test "a visit is counted, and the user comes back" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let ada = bson.doc().with("_id", "ada").with("name", "Ada").with("visits", 1i64)
@@ -184,7 +185,7 @@ test "a visit is counted, and the user comes back" {
 }
 
 test "adding points survives a lost connection" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         // The driver tries once more by itself, so it takes two to reach the code under test.

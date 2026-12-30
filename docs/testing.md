@@ -10,7 +10,7 @@ Use `mongo.Fake` to test how your code responds to a server error. Here the seco
 
 ```rust
 test "a duplicate key reply is reported as already there" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let books = fake.client().collection("shop", "books")
@@ -22,7 +22,7 @@ test "a duplicate key reply is reported as already there" {
 }
 ```
 
-The fake provides a `Client` that runs the driver’s cursor, retry, transaction and change stream code without a network connection.
+The fake provides a `Client` that runs the driver’s cursor, retry, transaction and change stream code without a network connection. It never uses TLS, so `tls.Disabled` is enough.
 
 {: .warning }
 > The fake records commands but never stores documents or evaluates filters. Test filter behavior and index constraints against [a real server](https://github.com/infinitytmbots/mongo.blood#testing).
@@ -54,7 +54,7 @@ Script two lost replies to exercise the [`charge` example](errors.html). The fir
 
 ```rust
 test "two lost replies leave the payment outcome unclear" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let payments = fake.client().collection("shop", "payments")

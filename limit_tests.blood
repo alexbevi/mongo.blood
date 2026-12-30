@@ -73,7 +73,7 @@ priv fn with_resolv_conf(text: str) -> str needs { mongo.Io } fails { std.sys.Io
 }
 
 test "only lines with a name server's address count in resolv.conf" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         for text in ["", "nameserver\n", "nameserver not-an-address\n", "options 127.0.0.1\n", "# nameserver 127.0.0.1\nsearch example.com\n"] {
             assert with_resolv_conf(text)?.contains("has none")
         }
@@ -125,7 +125,7 @@ priv fn reuses(c: Client) -> bool needs { Io } fails { Error } {
 }
 
 test "a connection is used again, unless its server failed in the meantime" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = Fake.new()?
         defer fake.close()
         let (c, address) = (fake.client(), Address { host: FAKE_HOST })
@@ -138,7 +138,7 @@ test "a connection is used again, unless its server failed in the meantime" {
 }
 
 test "only errors about the server itself make the client look at it again" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         // Unauthorized, DuplicateKey, NotWritablePrimary, InterruptedAtShutdown.
         for (code, known, reused) in [(13i32, true, true), (11000, true, true), (10107, false, true), (11600, false, false)] {
             let fake = Fake.new()?
@@ -153,7 +153,7 @@ test "only errors about the server itself make the client look at it again" {
 }
 
 test "a frozen server is given the connect timeout to answer, or 10 seconds if there is none" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         // The backlog accepts the connection, and nothing answers.
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
         defer std.sys.Net.close_quiet(move listener)

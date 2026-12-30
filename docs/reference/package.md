@@ -22,11 +22,12 @@ pub bundle Io = {
     std.sys.Random,
     std.sys.TlsRoots,
     std.sys.Fs,
+    tls.Tls,
 }
 ```
 
 Everything a call to a server may use. Write `needs { mongo.Io }` on functions that make calls.
 
-`std.sys.Host` provides all of it.
+`std.sys.Host` provides all of it except `tls.Tls`. Add a layer such as `tls.Unaudited`.
 
 {% endraw %}

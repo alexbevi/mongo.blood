@@ -5,7 +5,7 @@ MongoDB driver for [Blood](https://blood-lang.org/). A single `mongo.Client` sha
 [Documentation](https://mongo.bloodpkgs.org/) · [Skill for agents](skills/mongo-blood/SKILL.md) · [API reference](docs/reference/index.md) · [Integration tests](#testing) · [Benchmarks](#benchmarks) · [Changelog](CHANGELOG.md)
 
 > [!WARNING]
-> **Not for production yet.** The driver relies on the unaudited TLS and cryptography in Blood 0.0.26 for encryption and authentication.
+> **Not for production yet.** The driver relies on the unaudited TLS and cryptography in Blood 0.0.28 for encryption and authentication.
 
 Tested with MongoDB 7.0, 8.0, 8.3 and 9.0 on standalone servers and replica sets, including MongoDB's [shared driver tests](#testing). Atlas and sharded deployments remain unverified. [See the limits](#limits).
 
@@ -27,13 +27,13 @@ Package {
         Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.4" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.4" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.3.0" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     grants: [
-        Grant { via: ["mongo", "tls"], caps: [.Fs] }
-        Grant { via: ["mongo", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["mongo", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
 }
 ```
@@ -44,7 +44,7 @@ Save this as `main.blood`. Each run inserts a document into `app.people` and loo
 namespace app
 
 pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let client = mongo.Client.connect("mongodb://localhost:27017")?
         defer client.close()
         let people = client.collection("app", "people")
@@ -54,6 +54,8 @@ pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error } {
     }
 }
 ```
+
+`main` picks the TLS layer. These examples use `tls.Unaudited`, Blood's own TLS. `tls.Disabled` refuses TLS, for plaintext servers and tests. Blood also has `tls.awslc`, an early layer over AWS-LC. It is native code, so its `Dep` needs `allow_ffi: true`. Provide `tls.awslc.Sys` and `tls.awslc.Live`. The driver's TLS test passes with it, but CI doesn't run that.
 
 Run `blood run`. On an empty database it prints `Ada was born in 1815`. Keep `defer client.close()` in the function that owns the client. Blood also requires you to close cursors, sessions and change streams.
 

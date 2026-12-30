@@ -10,7 +10,7 @@ priv fn authenticated(config: mongo.Config) needs { mongo.Io } fails { mongo.Err
 }
 
 test "authenticated TLS checks trust, host names and both SCRAM mechanisms" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let ca = std.sys.Env.var("MONGO_TEST_TLS_CA")
         let secret = std.sys.Env.var("MONGO_TEST_TLS_PASSWORD")
         assert (ca is .Some(_)) == (secret is .Some(_))
