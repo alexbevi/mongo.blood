@@ -1,0 +1,1096 @@
+/// Runs MongoDB's shared driver tests (unified test format) against a replica set.
+///
+/// The test files are licensed separately and aren't included. Clone https://github.com/mongodb/specifications, then set
+/// `MONGODB_SPECS` to its path and `MONGO_TEST_SHARED_URL` to a disposable replica set with `enableTestCommands=1`.
+/// The tests drop collections, end sessions and set fail points.
+namespace mongo.tests
+
+// Command events
+
+/// A command monitoring event, in the terms of the specification.
+priv struct CommandEvent {
+    /// `commandStartedEvent`, `commandSucceededEvent` or `commandFailedEvent`.
+    priv kind: str,
+    priv client: str,
+    priv name: str,
+    priv database: str,
+    /// The command, or the reply if it succeeded.
+    priv body: bson.Document,
+}
+
+/// Records command events from the bytes on the wire.
+priv shareable service Wire {
+    /// Attributes the commands sent from now on to `client`. `""` records none.
+    fn watch(client: str)
+    fn sent(fd: i32, bytes: [u8])
+    fn received(fd: i32, bytes: [u8])
+    fn closed(fd: i32)
+    fn events() -> Vec<CommandEvent>
+    fn forget()
+}
+
+/// A command without a reply yet.
+priv struct Pending { priv fd: i32, priv request: u32, priv command: CommandEvent }
+
+priv struct Recording {
+    priv client: str = "",
+    /// Incomplete messages by connection. The key is the descriptor, and negative for replies.
+    priv partial: Map<i64, Vec<u8>> = Map.new<i64, Vec<u8>>(),
+    priv pending: Vec<Pending> = [],
+    priv events: Vec<CommandEvent> = [],
+}
+
+priv layer Wire.Recorder: Wire {
+    let recording: std.sync.Mutex<Recording> = std.sync.Mutex.new(Recording {})
+    fn watch(client: str) { recording.with { mut r => r.client = client.clone() } }
+    fn sent(fd: i32, bytes: [u8]) { recording.with { mut r => for m in complete(mut r, fd.to_i64(), bytes) { record_command(mut r, fd, m) } } }
+    fn received(fd: i32, bytes: [u8]) { recording.with { mut r => for m in complete(mut r, -1 - fd.to_i64(), bytes) { record_reply(mut r, fd, m) } } }
+    fn closed(fd: i32) { recording.with { mut r => record_close(mut r, fd) } }
+    fn events() -> Vec<CommandEvent> { recording.with { mut r => r.events.clone() } }
+    fn forget() { recording.with { mut r => r.events.clear() } }
+}
+
+/// Adds `bytes` to what `key` has, and takes out the messages that are complete.
+priv fn complete(mut r: Recording, key: i64, bytes: [u8]) -> Vec<mongo.internal.wire.Message> {
+    let buffer = r.partial.remove(key) ?? []
+    buffer.push_bytes(bytes)
+    let out: Vec<mongo.internal.wire.Message> = []
+    while buffer.len() >= 4 {
+        let size = std.bytes.load_u32_le(buffer, 0).to_u64()
+        if size < 16 || buffer.len() < size { break }
+        if (try mongo.internal.wire.read_message(buffer.slice(0, size))) is .Ok(m) { out.push(m) }
+        buffer = buffer.slice(size, buffer.len())
+    }
+    if !buffer.is_empty() { r.partial.insert(key, buffer) }
+    out
+}
+
+priv fn record_command(mut r: Recording, fd: i32, m: mongo.internal.wire.Message) {
+    if r.client.is_empty() || m.body.is_empty() || is_handshake(m.body.entries()[0].key) { return }
+    let started = CommandEvent {
+        kind: "commandStartedEvent", client: r.client.clone(), name: m.body.entries()[0].key.clone(), database: text(m.body, r"$db"), body: m.body.clone(),
+    }
+    r.events.push(started.clone())
+    if m.more_to_come {
+        r.events.push(CommandEvent { kind: "commandSucceededEvent", body: bson.doc().with("ok", 1i32), ..started })
+    } else {
+        r.pending.push(Pending { fd, request: m.header.request_id, command: started })
+    }
+}
+
+priv fn record_reply(mut r: Recording, fd: i32, m: mongo.internal.wire.Message) {
+    for i in 0..r.pending.len() {
+        if r.pending[i].fd != fd || r.pending[i].request != m.header.response_to { continue }
+        let Pending { command, .. } = r.pending.remove(i) ?? return
+        let worked = m.body.get_view("ok") is .Some(ok) && same_value(ok.to_owned(), .Int32(1))
+        let kind = if worked { "commandSucceededEvent" } else { "commandFailedEvent" }
+        r.events.push(CommandEvent { kind, body: m.body.clone(), ..command })
+        return
+    }
+}
+
+/// A command fails when its connection closes before the reply.
+priv fn record_close(mut r: Recording, fd: i32) {
+    let _ = r.partial.remove(fd.to_i64())
+    let _ = r.partial.remove(-1 - fd.to_i64())
+    for p in r.pending { if p.fd == fd { r.events.push(CommandEvent { kind: "commandFailedEvent", body: bson.doc(), ..p.command.clone() }) } }
+    r.pending.retain { p => p.fd != fd }
+}
+
+/// Drivers don't publish events for the handshake and authentication.
+priv fn is_handshake(command: str) -> bool { command is "hello" | "isMaster" | "saslStart" | "saslContinue" }
+
+/// The network, observed by [[Wire]].
+priv layer WatchedNet: std.sys.Net needs { std.sys.Net, Wire } {
+    fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } {
+        let n = std.sys.Net.send_vectored2(fd, a, b)?
+        let first = std.num.min(n, a.len())
+        Wire.sent(fd.borrow().raw_fd(), a[0..first])
+        Wire.sent(fd.borrow().raw_fd(), b[0..n - first])
+        n
+    }
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, most: u64) -> u64 fails { std.sys.IoError } {
+        let before = into.len()
+        let n = std.sys.Net.recv_upto(fd, mut into, most)?
+        Wire.received(fd.borrow().raw_fd(), into.view_of()[before..before + n])
+        n
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        Wire.closed(fd.borrow().raw_fd())
+        std.sys.Net.close(move fd)?
+    }
+    ..
+}
+
+priv fn sent_by(client: str) -> Vec<bson.Document> needs { Wire } {
+    [e.body.clone() for e in Wire.events() if e.client == client && e.kind == "commandStartedEvent"]
+}
+
+// Reading a test
+
+/// The driver or the server lacks something that the test needs.
+@derive(Show)
+priv struct Skip { priv why: str }
+
+/// The result isn't the expected one.
+@derive(Show)
+priv struct Wrong { priv what: str }
+
+priv fn part(d: bson.Document, key: str) -> bson.Document { d.get<bson.Document>(key) ?? bson.doc() }
+priv fn parts(d: bson.Document, key: str) -> Vec<bson.Document> { d.get<Vec<bson.Document>>(key) ?? [] }
+priv fn text(d: bson.Document, key: str) -> str { d.get<str>(key) ?? "" }
+
+/// The arguments of an operation. `finish` skips the test if one wasn't used.
+priv struct Arguments {
+    priv given: bson.Document,
+    priv used: Vec<str>,
+}
+
+priv fn arguments_of(operation: bson.Document) -> Arguments { Arguments { given: part(operation, "arguments"), used: ["session"] } }
+
+priv fn Arguments.take(mut a: Arguments, key: str) -> Option<bson.Value> {
+    a.used.push(key.clone())
+    if a.given.get_view(key) is .Some(v) { .Some(v.to_owned()) } else { .None }
+}
+
+priv fn Arguments.read<T: bson.Decode>(mut a: Arguments, key: str) -> Option<T> from {} fails { Skip } {
+    let .Some(v) = a.take(key) else { return .None }
+    try { .Some(v.to<T>()?) } catch { _ => fail Skip { why: "argument ${key} of another type" } }
+}
+
+priv fn Arguments.document(mut a: Arguments, key: str) -> bson.Document from {} fails { Skip } { a.read<bson.Document>(key)? ?? bson.doc() }
+
+/// The arguments in `keys`, unchanged.
+priv fn Arguments.more(mut a: Arguments, keys: [str]) -> bson.Document {
+    let out = bson.doc()
+    for key in keys { if a.take(key) is .Some(v) { out.push_value(key, v) } }
+    out
+}
+
+priv fn Arguments.change(mut a: Arguments, key: str) -> bson.Value { a.take(key) ?? .Null }
+
+priv fn Arguments.finish(a: Arguments) fails { Skip } {
+    for e in a.given.entries() { if !a.used.contains(e.key) { fail Skip { why: "option ${e.key}" } } }
+}
+
+// Entities
+
+priv struct NamedClient { priv id: str, priv client: mongo.Client }
+priv struct NamedDatabase { priv id: str, priv owner: str, priv database: mongo.Database, priv options: bson.Document }
+priv struct NamedCollection { priv id: str, priv owner: str, priv collection: mongo.Collection }
+priv struct NamedSession { priv id: str, priv owner: str, priv session: mongo.Session, priv lsid: bson.Value }
+priv struct NamedStream { priv id: str, priv owner: str, priv stream: mongo.ChangeStream }
+
+priv struct Stage {
+    priv runner: view mongo.Client,
+    priv clients: [NamedClient],
+    priv databases: [NamedDatabase],
+    priv collections: [NamedCollection],
+    priv sessions: [NamedSession],
+}
+
+/// The entities of a kind, from the file and from `createEntities` operations.
+priv fn entities(file: bson.Document, case: bson.Document, kind: str) -> Vec<bson.Document> {
+    let all = parts(file, "createEntities")
+    for o in parts(case, "operations") {
+        if text(o, "name") == "createEntities" { for e in parts(part(o, "arguments"), "entities") { all.push(e.clone()) } }
+    }
+    [part(e, kind) for e in all if e.contains(kind)]
+}
+
+priv fn url_with(url: str, options: bson.Document) -> str {
+    let out = url.clone()
+    for e in options.entries() {
+        out.push(if out.contains("?") { "&" } else { "/?" })
+        out.push("${e.key}=")
+        if e.value is .Str(s) { out.push(s) } else { out.push("${e.value}") }
+    }
+    out
+}
+
+priv fn open_clients(url: str, wanted: Vec<bson.Document>, mut out: Vec<NamedClient>) needs { mongo.Io } fails { mongo.Error } {
+    for w in wanted {
+        if w.contains("serverApi") || w.contains("autoEncryptOpts") { continue }
+        out.push(NamedClient { id: text(w, "id"), client: mongo.Client.connect(url_with(url, part(w, "uriOptions")))? })
+    }
+}
+
+priv fn write_concern_of(d: bson.Document) -> mongo.WriteConcern fails { Skip } {
+    let w: Option<mongo.Acknowledge> = match d.get_view("w") {
+        .Some(.Int32(n)) => .Some(.Nodes(n.to_u32())),
+        .Some(.Str(s)) => .Some(if s == "majority" { .Majority } else { .Tag(s.clone()) }),
+        _ => .None,
+    }
+    for e in d.entries() { if e.key != "w" && e.key != "journal" && e.key != "wtimeoutMS" { fail Skip { why: "write concern option ${e.key}" } } }
+    mongo.WriteConcern { w, journal: d.get<Option<bool>>("journal") ?? .None, timeout_ms: d.get<u64>("wtimeoutMS") ?? 0 }
+}
+
+priv fn read_mode(name: str) -> mongo.ReadMode {
+    match std.text.lower(name) {
+        "primarypreferred" => .PrimaryPreferred, "secondary" => .Secondary, "secondarypreferred" => .SecondaryPreferred, "nearest" => .Nearest, _ => .Primary,
+    }
+}
+
+priv fn set_options(mut c: mongo.CollectionOptions, options: bson.Document) fails { Skip } {
+    for e in options.entries() {
+        let .Document(d) = e.value else { fail Skip { why: "option ${e.key}" } }
+        match e.key {
+            "readConcern" => c.read_concern = .Some(text(d, "level")),
+            "writeConcern" => c.write_concern = .Some(write_concern_of(d)?),
+            "readPreference" => c.read_preference = .Some(mongo.ReadPreference { mode: read_mode(text(d, "mode")) }),
+            other => fail Skip { why: "option ${other}" },
+        }
+    }
+}
+
+priv fn client_named(all: [NamedClient], id: str) -> view mongo.Client from { all } fails { Skip } {
+    for c in all { if c.id == id { return c.client } }
+    fail Skip { why: "client ${id}" }
+}
+
+priv fn database_named(all: [NamedDatabase], id: str) -> view NamedDatabase from { all } fails { Skip } {
+    for d in all { if d.id == id { return d } }
+    fail Skip { why: "database ${id}" }
+}
+
+priv fn session_named(all: [NamedSession], id: str) -> view mongo.Session from { all } fails { Skip } {
+    for s in all { if s.id == id { return s.session } }
+    fail Skip { why: "session ${id}" }
+}
+
+// Results
+
+priv fn counts(r: mongo.BulkResult) -> bson.Document {
+    let ids = bson.doc()
+    for u in r.upserted { ids.push_value("${u.index}", u.id.clone()) }
+    bson.doc().with("deletedCount", r.deleted).with("insertedCount", r.inserted).with("matchedCount", r.matched).with("modifiedCount", r.modified)
+        .with("upsertedCount", r.upserted.len()).with("upsertedIds", ids)
+}
+
+priv fn update_counts(r: mongo.UpdateResult) -> bson.Value {
+    let out = bson.doc().with("matchedCount", r.matched).with("modifiedCount", r.modified).with("upsertedCount", if r.upserted_id is .Some(_) { 1i32 } else { 0i32 })
+    if r.upserted_id is .Some(id) { out.push_value("upsertedId", id.clone()) }
+    .Document(out)
+}
+
+priv fn listed(all: Vec<bson.Document>) -> bson.Value { bson.array(all) }
+
+// Operations
+
+priv fn bulk_item(item: bson.Document) -> mongo.Write fails { Skip } {
+    let kind = item.entries()[0].key.clone()
+    let a = Arguments { given: part(item, kind), used: [] }
+    let write: mongo.Write = match kind {
+        "insertOne" => .Insert(a.document("document")?),
+        "deleteOne" => .DeleteOne { filter: a.document("filter")? },
+        "deleteMany" => .DeleteMany { filter: a.document("filter")? },
+        "replaceOne" => .ReplaceOne { filter: a.document("filter")?, replacement: a.document("replacement")?, upsert: a.read<bool>("upsert")? ?? false },
+        "updateOne" | "updateMany" => {
+            let filter = a.document("filter")?
+            let upsert = a.read<bool>("upsert")? ?? false
+            let .Document(update) = a.change("update") else { fail Skip { why: "bulk write with a pipeline" } }
+            if kind == "updateOne" { .UpdateOne { filter, update, upsert } } else { .UpdateMany { filter, update, upsert } }
+        },
+        _ => fail Skip { why: "bulk write ${kind}" },
+    }
+    a.finish()?
+    write
+}
+
+priv const FOR_FIND: [str; 5] = ["collation", "hint", "comment", "let", "allowDiskUse"]
+priv const FOR_AGGREGATE: [str; 6] = ["collation", "hint", "comment", "let", "allowDiskUse", "bypassDocumentValidation"]
+priv const FOR_UPDATE: [str; 3] = ["collation", "hint", "sort"]
+priv const FOR_MODIFY: [str; 6] = ["collation", "hint", "comment", "let", "arrayFilters", "bypassDocumentValidation"]
+
+/// The operation's own error is in the result. `Skip` means that the test can't run.
+priv fn on_collection(c: mongo.Collection, name: str, mut a: Arguments) -> Result<bson.Value, mongo.Error> needs { mongo.Io } fails { Skip } {
+    match name {
+        "find" => {
+            let filter = a.document("filter")?
+            let options = find_options(mut a)?
+            a.finish()?
+            try { .Ok(listed(c.find(filter, options)?.all<bson.Document>()?)) } catch { e => .Err(e) }
+        },
+        "findOne" => {
+            let filter = a.document("filter")?
+            let options = find_options(mut a)?
+            a.finish()?
+            try { .Ok(bson.value(c.find_one<bson.Document>(filter, options)?)) } catch { e => .Err(e) }
+        },
+        "aggregate" => {
+            let pipeline = a.read<Vec<bson.Document>>("pipeline")? ?? []
+            let options = mongo.AggregateOptions { batch_size: a.read<u32>("batchSize")? ?? 0, more: a.more(FOR_AGGREGATE) }
+            a.finish()?
+            try { .Ok(listed(c.aggregate(pipeline, options)?.all<bson.Document>()?)) } catch { e => .Err(e) }
+        },
+        "countDocuments" => {
+            let filter = a.document("filter")?
+            a.finish()?
+            try { .Ok(bson.value(c.count_documents(filter)?)) } catch { e => .Err(e) }
+        },
+        "estimatedDocumentCount" => {
+            a.finish()?
+            try { .Ok(bson.value(c.estimated_document_count()?)) } catch { e => .Err(e) }
+        },
+        "distinct" => {
+            let field = a.read<str>("fieldName")? ?? ""
+            let filter = a.document("filter")?
+            a.finish()?
+            try { .Ok(.Array(c.distinct<bson.Value>(field, filter)?)) } catch { e => .Err(e) }
+        },
+        "insertOne" => {
+            let document = a.document("document")?
+            a.finish()?
+            try { .Ok(.Document(bson.doc().with_value("insertedId", c.insert_one(document)?))) } catch { e => .Err(e) }
+        },
+        "insertMany" => {
+            let documents = a.read<Vec<bson.Document>>("documents")? ?? []
+            let ordered = a.read<bool>("ordered")? ?? true
+            a.finish()?
+            try {
+                if ordered {
+                    let (ids, all) = (bson.doc(), c.insert_many(documents)?)
+                    for i in 0..all.len() { ids.push_value("${i}", all[i].clone()) }
+                    .Ok(.Document(bson.doc().with("insertedIds", ids)))
+                } else {
+                    let writes: Vec<mongo.Write> = [.Insert(d.clone()) for d in documents]
+                    c.bulk_write(writes, mongo.BulkOptions { ordered })?
+                    .Ok(.Document(bson.doc()))
+                }
+            } catch { e => .Err(e) }
+        },
+        "updateOne" | "updateMany" => {
+            let (filter, change) = (a.document("filter")?, a.change("update"))
+            let options = update_options(mut a)?
+            a.finish()?
+            needs_answers(c)?
+            try { .Ok(update_counts(if name == "updateOne" { c.update_one(filter, change, options)? } else { c.update_many(filter, change, options)? })) } catch { e => .Err(e) }
+        },
+        "replaceOne" => {
+            let (filter, replacement) = (a.document("filter")?, a.document("replacement")?)
+            let options = update_options(mut a)?
+            a.finish()?
+            needs_answers(c)?
+            try { .Ok(update_counts(c.replace_one(filter, replacement, options)?)) } catch { e => .Err(e) }
+        },
+        "deleteOne" | "deleteMany" => {
+            let filter = a.document("filter")?
+            a.finish()?
+            needs_answers(c)?
+            try { .Ok(.Document(bson.doc().with("deletedCount", if name == "deleteOne" { c.delete_one(filter)? } else { c.delete_many(filter)? }))) } catch { e => .Err(e) }
+        },
+        "bulkWrite" => {
+            let writes = [bulk_item(item)? for item in a.read<Vec<bson.Document>>("requests")? ?? []]
+            let options = mongo.BulkOptions { ordered: a.read<bool>("ordered")? ?? true }
+            a.finish()?
+            needs_answers(c)?
+            try { .Ok(.Document(counts(c.bulk_write(writes, options)?))) } catch { e => .Err(e) }
+        },
+        "findOneAndUpdate" | "findOneAndReplace" | "findOneAndDelete" => {
+            let filter = a.document("filter")?
+            let change = a.change(if name == "findOneAndUpdate" { "update" } else { "replacement" })
+            let options = mongo.FindAndModifyOptions {
+                sort: a.document("sort")?, projection: a.document("projection")?, upsert: a.read<bool>("upsert")? ?? false,
+                return_new: a.read<str>("returnDocument")? == .Some("After"), more: a.more(FOR_MODIFY),
+            }
+            a.finish()?
+            needs_answers(c)?
+            let found: Result<Option<bson.Document>, mongo.Error> = match name {
+                "findOneAndUpdate" => try c.find_one_and_update<bson.Document, bson.Value>(filter, change, options),
+                "findOneAndReplace" => try c.find_one_and_replace<bson.Document, bson.Value>(filter, change, options),
+                _ => try c.find_one_and_delete<bson.Document>(filter, options),
+            }
+            match move found { .Ok(d) => .Ok(bson.value(d)), .Err(e) => .Err(e) }
+        },
+        "createIndex" => {
+            let keys = a.document("keys")?
+            let options = mongo.IndexOptions { name: a.read<str>("name")? ?? "", unique: a.read<bool>("unique")? ?? false }
+            a.finish()?
+            try { .Ok(.Str(c.create_index(keys, options)?)) } catch { e => .Err(e) }
+        },
+        "dropIndex" => {
+            let index = a.read<str>("name")? ?? ""
+            a.finish()?
+            try { c.drop_index(index)?; .Ok(.Null) } catch { e => .Err(e) }
+        },
+        "listIndexes" | "listIndexNames" => {
+            a.finish()?
+            try { .Ok(listed(c.list_indexes()?)) } catch { e => .Err(e) }
+        },
+        _ => fail Skip { why: "collection operation ${name}" },
+    }
+}
+
+/// The driver refuses unacknowledged writes other than inserts.
+priv fn needs_answers(c: mongo.Collection) fails { Skip } {
+    if (c.options.write_concern ?? mongo.WriteConcern {}).w == .Some(.Nodes(0)) { fail Skip { why: "unacknowledged updates and deletes" } }
+}
+
+priv fn find_options(mut a: Arguments) -> mongo.FindOptions fails { Skip } {
+    mongo.FindOptions {
+        sort: a.document("sort")?, projection: a.document("projection")?, skip: a.read<u64>("skip")? ?? 0, limit: a.read<u64>("limit")? ?? 0,
+        batch_size: a.read<u32>("batchSize")? ?? 0, more: a.more(FOR_FIND),
+    }
+}
+
+priv fn update_options(mut a: Arguments) -> mongo.UpdateOptions fails { Skip } {
+    mongo.UpdateOptions { upsert: a.read<bool>("upsert")? ?? false, array_filters: a.read<Vec<bson.Document>>("arrayFilters")? ?? [], more: a.more(FOR_UPDATE) }
+}
+
+priv const FOR_CREATE: [str; 9] = [
+    "capped", "size", "max", "viewOn", "pipeline", "changeStreamPreAndPostImages", "expireAfterSeconds", "timeseries", "clusteredIndex",
+]
+
+priv fn on_database(d: mongo.Database, name: str, mut a: Arguments) -> Result<bson.Value, mongo.Error> needs { mongo.Io } fails { Skip } {
+    match name {
+        "runCommand" => {
+            let command = a.document("command")?
+            let _ = a.take("commandName")
+            a.finish()?
+            try { .Ok(.Document(d.run_command(command)?)) } catch { e => .Err(e) }
+        },
+        "createCollection" => {
+            let collection = a.read<str>("collection")? ?? ""
+            let options = a.more(FOR_CREATE)
+            a.finish()?
+            try { d.create_collection(collection, options)?; .Ok(.Null) } catch { e => .Err(e) }
+        },
+        "dropCollection" => {
+            let collection = a.read<str>("collection")? ?? ""
+            a.finish()?
+            try { d.collection(collection).drop()?; .Ok(.Null) } catch { e => .Err(e) }
+        },
+        "listCollectionNames" => {
+            a.finish()?
+            try { .Ok(bson.array(d.collection_names()?)) } catch { e => .Err(e) }
+        },
+        _ => fail Skip { why: "database operation ${name}" },
+    }
+}
+
+priv fn on_client(c: mongo.Client, name: str, mut a: Arguments) -> Result<bson.Value, mongo.Error> needs { mongo.Io } fails { Skip } {
+    match name {
+        "listDatabaseNames" => {
+            a.finish()?
+            try { .Ok(bson.array(c.database_names()?)) } catch { e => .Err(e) }
+        },
+        "dropDatabase" => {
+            let database = a.read<str>("database")? ?? ""
+            a.finish()?
+            try { c.database(database).drop()?; .Ok(.Null) } catch { e => .Err(e) }
+        },
+        _ => fail Skip { why: "client operation ${name}" },
+    }
+}
+
+priv fn on_session(s: Stage, n: NamedSession, name: str, mut a: Arguments, ids: [(str, bson.Value)]) -> Result<bson.Value, mongo.Error>
+    needs { mongo.Io, Wire } fails { Skip, Wrong } {
+    let session: view mongo.Session = n.session
+    match name {
+        "startTransaction" => {
+            a.finish()?
+            try { session.begin()?; .Ok(.Null) } catch { e => .Err(e) }
+        },
+        "commitTransaction" => {
+            a.finish()?
+            try { session.commit()?; .Ok(.Null) } catch { e => .Err(e) }
+        },
+        "abortTransaction" => {
+            a.finish()?
+            session.abort()
+            .Ok(.Null)
+        },
+        "withTransaction" => {
+            let steps = a.read<Vec<bson.Document>>("callback")? ?? []
+            a.finish()?
+            try { session.with_transaction { _s => callback(s, n.owner, steps, ids)? }?; .Ok(.Null) } catch {
+                Skip { why } => fail Skip { why },
+                Wrong { what } => fail Wrong { what },
+                e => .Err(e),
+            }
+        },
+        _ => fail Skip { why: "session operation ${name}" },
+    }
+}
+
+/// The body of a transaction, which ends at the first error.
+priv fn callback(s: Stage, owner: str, steps: Vec<bson.Document>, ids: [(str, bson.Value)]) -> Result<(), mongo.Error> needs { mongo.Io, Wire } fails { Skip, Wrong } {
+    for step in steps {
+        let done = perform(s, step, ids)?
+        Wire.watch(owner)
+        judge(step, done, ids)?
+        if done is .Err(e) { return .Err(e.clone()) }
+    }
+    .Ok(())
+}
+
+priv fn is_dirty(s: mongo.Session) -> bool { std.sync.Shared.with_mutex(s.state) { mut kept => kept.server.dirty } }
+priv fn lsid_of(s: mongo.Session) -> bson.Value { .Document(bson.doc().with("id", std.sync.Shared.with_mutex(s.state) { mut kept => kept.server.id })) }
+
+priv fn perform(s: Stage, operation: bson.Document, ids: [(str, bson.Value)]) -> Result<bson.Value, mongo.Error> needs { mongo.Io, Wire } fails { Skip, Wrong } {
+    let (object, name) = (text(operation, "object"), text(operation, "name"))
+    let a = arguments_of(operation)
+    if object == "testRunner" { return on_runner(s, name, mut a, ids)? }
+    let within = text(a.given, "session")
+    for c in s.collections {
+        if c.id != object { continue }
+        Wire.watch(c.owner)
+        defer Wire.watch("")
+        if within.is_empty() { return on_collection(c.collection, name, mut a)? }
+        let own = session_named(s.sessions, within)?.collection(c.collection.database, c.collection.name)
+        own.options = c.collection.options.clone()
+        return on_collection(own, name, mut a)?
+    }
+    for d in s.databases {
+        if d.id != object { continue }
+        Wire.watch(d.owner)
+        defer Wire.watch("")
+        if within.is_empty() { return on_database(d.database, name, mut a)? }
+        return on_database(session_named(s.sessions, within)?.database(d.database.name), name, mut a)?
+    }
+    for n in s.sessions {
+        if n.id != object { continue }
+        Wire.watch(n.owner)
+        defer Wire.watch("")
+        return on_session(s, n, name, mut a, ids)?
+    }
+    for c in s.clients {
+        if c.id != object { continue }
+        if !within.is_empty() { fail Skip { why: "client operation in a session" } }
+        Wire.watch(c.id)
+        defer Wire.watch("")
+        return on_client(c.client, name, mut a)?
+    }
+    fail Skip { why: "an entity such as ${object}" }
+}
+
+priv fn admin(c: mongo.Client, command: bson.Document) -> bson.Document needs { mongo.Io } fails { Wrong } {
+    try { c.database("admin").run_command(command)? } catch { e => fail Wrong { what: "the runner's own command failed: ${e}" } }
+}
+
+priv fn must(ok: bool, what: str) fails { Wrong } { if !ok { fail Wrong { what: what.clone() } } }
+
+/// Operations of the `testRunner` object.
+priv fn on_runner(s: Stage, name: str, mut a: Arguments, ids: [(str, bson.Value)]) -> Result<bson.Value, mongo.Error> needs { mongo.Io, Wire } fails { Skip, Wrong } {
+    match name {
+        "createEntities" => (),
+        "failPoint" => { let _ = admin(s.runner, part(a.given, "failPoint"))? },
+        "assertCollectionExists" | "assertCollectionNotExists" => {
+            let names = try { s.runner.database(text(a.given, "databaseName")).collection_names()? } catch { e => fail Wrong { what: "${e}" } }
+            must(names.contains(text(a.given, "collectionName")) == (name == "assertCollectionExists"), name)?
+        },
+        "assertIndexExists" | "assertIndexNotExists" => {
+            let c = s.runner.collection(text(a.given, "databaseName"), text(a.given, "collectionName"))
+            let all = try { c.list_indexes()? } catch {
+                // NamespaceNotFound
+                e => if e.code() == .Some(26) { [] } else { fail Wrong { what: "the runner's own command failed: ${e}" } },
+            }
+            let there = for d in all { if text(d, "name") == text(a.given, "indexName") { break true } } else { false }
+            must(there == (name == "assertIndexExists"), name)?
+        },
+        "assertSessionUnpinned" => (),
+        "assertSessionDirty" | "assertSessionNotDirty" => {
+            must(is_dirty(session_named(s.sessions, text(a.given, "session"))?) == (name == "assertSessionDirty"), name)?
+        },
+        "assertSameLsidOnLastTwoCommands" | "assertDifferentLsidOnLastTwoCommands" => {
+            let all = sent_by(text(a.given, "client"))
+            must(all.len() >= 2, "there aren't two commands yet")?
+            let (x, y) = (part(all[all.len() - 2], "lsid"), part(all[all.len() - 1], "lsid"))
+            must(!x.is_empty() && (x == y) == (name == "assertSameLsidOnLastTwoCommands"), name)?
+        },
+        "assertSessionTransactionState" => {
+            let stage = std.sync.Shared.with_mutex(session_named(s.sessions, text(a.given, "session"))?.state) { mut state => state.stage }
+            let now = match stage { .Idle => "none", .Begun => "starting", .Running => "in_progress", .Committed | .CommittedEmpty => "committed" }
+            must(now == text(a.given, "state"), "the transaction is ${now}")?
+        },
+        _ => fail Skip { why: "runner operation ${name}" },
+    }
+    .Ok(.Null)
+}
+
+// Checking results
+
+/// Compares what an operation did with `expectResult` or `expectError`.
+priv fn judge(operation: bson.Document, done: Result<bson.Value, mongo.Error>, ids: [(str, bson.Value)]) fails { Wrong } {
+    let name = text(operation, "name")
+    if operation.get<bool>("ignoreResultAndError") ?? false { return }
+    if operation.contains("expectError") {
+        let .Err(e) = done else { fail Wrong { what: "${name} should have failed" } }
+        let why = error_mismatch(part(operation, "expectError"), e, ids)
+        if !why.is_empty() { fail Wrong { what: "${name} failed differently: ${why}; it was: ${e}" } }
+        return
+    }
+    let got = match done {
+        .Ok(v) => v.clone(),
+        .Err(e) => fail Wrong { what: "${name} failed: ${e}" },
+    }
+    let .Some(wanted) = operation.get_view("expectResult") else { return }
+    let why = result_mismatch(name, wanted, got, ids)
+    if !why.is_empty() { fail Wrong { what: "${name} returned something else: ${why}" } }
+}
+
+/// Documents from a cursor may have extra fields. The values of `distinct` may not.
+priv fn result_mismatch(name: str, wanted: bson.Value, got: bson.Value, ids: [(str, bson.Value)]) -> str {
+    let of_cursor = name == "find" || name == "aggregate" || name == "listIndexes"
+    if of_cursor && wanted is .Array(all) && got is .Array(found) {
+        if all.len() != found.len() { return "${found.len()} documents instead of ${all.len()}" }
+        for i in 0..all.len() {
+            let why = mismatch(all[i], .Some(found[i].clone()), true, ids, "[${i}]")
+            if !why.is_empty() { return why }
+        }
+        return ""
+    }
+    // The ids of a bulk write's inserts are optional for drivers.
+    mismatch(wanted, .Some(got.clone()), true, ids)
+}
+
+priv fn is_from_server(e: mongo.Error) -> bool {
+    match e {
+        .Server(_) => true,
+        .Write(w) => w.interrupted is .None,
+        _ => false,
+    }
+}
+
+priv fn add_all(mut out: bson.Document, more: bson.Document) { for e in more.entries() { out.push_value(e.key, e.value.clone()) } }
+
+/// Rebuilds the server's reply from an error.
+priv fn reply_of(e: mongo.Error) -> bson.Document {
+    let failure: Option<mongo.ServerError> = match e { .Server(s) => .Some(s.clone()), .Write(w) => w.concern.clone(), _ => .None }
+    let out = bson.doc()
+    if failure is .Some(s) {
+        out.push("code", s.code)
+        out.push("codeName", s.name)
+        out.push("errmsg", s.message)
+        if s.details.contains("keyPattern") { add_all(mut out, s.details) } else if !s.details.is_empty() { out.push("errInfo", s.details) }
+    } else if e is .Write(w) && !w.errors.is_empty() {
+        out.push("code", w.errors[0].code)
+        out.push("errmsg", w.errors[0].message)
+        add_all(mut out, w.errors[0].details)
+    }
+    out
+}
+
+priv fn error_mismatch(wanted: bson.Document, e: mongo.Error, ids: [(str, bson.Value)]) -> str {
+    for w in wanted.entries() {
+        let why: str = match w.key {
+            "isError" => "",
+            "isClientError" => if (w.value == .Bool(true)) == is_from_server(e) { "isClientError" } else { "" },
+            "errorContains" => if std.text.lower("${e}").contains(std.text.lower(w.value.as_str_view() ?? "?")) { "" } else { "no ${w.value} in it" },
+            "errorCode" => if e.code() is .Some(c) && w.value.as_i64() == .Some(c.to_i64()) { "" } else { "not code ${w.value}" },
+            "errorCodeName" => if text(reply_of(e), "codeName") == (w.value.as_str_view() ?? "?") { "" } else { "not ${w.value}" },
+            "errorLabelsContain" => label_mismatch(w.value, e, true),
+            "errorLabelsOmit" => label_mismatch(w.value, e, false),
+            "expectResult" => {
+                let done: Option<bson.Value> = if e is .Write(f) { .Some(.Document(counts(f.result))) } else { .None }
+                mismatch(w.value, done, true, ids, "the result")
+            },
+            "errorResponse" => mismatch(w.value, .Some(.Document(reply_of(e))), true, ids, "the reply"),
+            other => "${other} isn't something this runner can check",
+        }
+        if !why.is_empty() { return why }
+    }
+    ""
+}
+
+priv fn label_mismatch(labels: bson.Value, e: mongo.Error, wanted: bool) -> str {
+    for l in labels.as_array() ?? [] {
+        let label = l.as_str_view() ?? "?"
+        if e.has_label(label) != wanted { return if wanted { "no label ${label}" } else { "label ${label}" } }
+    }
+    ""
+}
+
+/// Compares the command events of each client with `expectEvents`.
+priv fn check_events(file: bson.Document, case: bson.Document, ids: [(str, bson.Value)]) needs { Wire } fails { Skip, Wrong } {
+    for expected in parts(case, "expectEvents") {
+        let kind = text(expected, "eventType")
+        if !kind.is_empty() && kind != "command" { fail Skip { why: "${kind} events" } }
+        let id = text(expected, "client")
+        let (observed, ignored): (Vec<str>, Vec<str>) = ([], [])
+        for c in entities(file, case, "client") {
+            if text(c, "id") != id { continue }
+            observed = c.get<Vec<str>>("observeEvents") ?? []
+            ignored = c.get<Vec<str>>("ignoreCommandMonitoringEvents") ?? []
+        }
+        let events = [e.clone() for e in Wire.events() if e.client == id && observed.contains(e.kind) && !ignored.contains(e.name)]
+        let wanted = parts(expected, "events")
+        let seen = std.text.join(["${e.kind.replace("command", "").replace("Event", "")} ${e.name}" for e in events], ", ")
+        let may_have_more = expected.get<bool>("ignoreExtraEvents") ?? false
+        if events.len() < wanted.len() || (!may_have_more && events.len() != wanted.len()) {
+            fail Wrong { what: "${events.len()} events instead of ${wanted.len()}: ${seen}" }
+        }
+        for i in 0..wanted.len() {
+            let why = event_mismatch(wanted[i], events[i], ids)
+            if !why.is_empty() { fail Wrong { what: "event ${i} ${why}: ${seen}" } }
+        }
+    }
+}
+
+priv fn event_mismatch(wanted: bson.Document, got: CommandEvent, ids: [(str, bson.Value)]) -> str {
+    let kind = wanted.entries()[0].key
+    if kind != got.kind { return "is a ${got.kind} instead of a ${kind}" }
+    for w in part(wanted, kind).entries() {
+        let why: str = match w.key {
+            "commandName" => if w.value == .Str(got.name.clone()) { "" } else { "is ${got.name} instead of ${w.value}" },
+            "databaseName" => if w.value == .Str(got.database.clone()) { "" } else { "went to ${got.database} instead of ${w.value}" },
+            "command" | "reply" => mismatch(w.value, .Some(.Document(got.body.clone())), true, ids, "of ${got.name}: "),
+            other => "has ${other}, which this runner can't check",
+        }
+        if !why.is_empty() { return why }
+    }
+    ""
+}
+
+// Running a test
+
+/// `7.0.39` as a sortable number.
+priv fn version_number(text: str) -> u64 {
+    let out: u64 = 0
+    let all = text.split(".")
+    for i in 0u64..3 { out = out * 10_000 + (if i < all.len() { std.num.parse_u64(all[i]) ?? 0 } else { 0 }) }
+    out
+}
+
+/// Whether the server meets `runOnRequirements`.
+priv fn fits(d: bson.Document, version: str) -> bool {
+    let all = parts(d, "runOnRequirements")
+    if all.is_empty() { return true }
+    let now = version_number(version)
+    for r in all {
+        let topologies = r.get<Vec<str>>("topologies") ?? []
+        if r.contains("minServerVersion") && now < version_number(text(r, "minServerVersion")) { continue }
+        if r.contains("maxServerVersion") && now > version_number(text(r, "maxServerVersion")) { continue }
+        if !topologies.is_empty() && !topologies.contains("replicaset") { continue }
+        if (r.get<bool>("auth") ?? false) || r.contains("csfle") || text(r, "serverless") == "require" { continue }
+        return true
+    }
+    false
+}
+
+priv fn load_data(runner: mongo.Client, file: bson.Document) needs { mongo.Io } fails { mongo.Error } {
+    for d in parts(file, "initialData") {
+        let database = runner.database(text(d, "databaseName"))
+        let c = database.collection(text(d, "collectionName"))
+        c.drop()?
+        let documents = parts(d, "documents")
+        database.create_collection(text(d, "collectionName"), part(d, "createOptions"))?
+        if !documents.is_empty() { c.insert_many(documents)? }
+    }
+}
+
+priv fn check_outcome_of(runner: mongo.Client, case: bson.Document) needs { mongo.Io } fails { mongo.Error, Wrong } {
+    for d in parts(case, "outcome") {
+        let c = runner.collection(text(d, "databaseName"), text(d, "collectionName"))
+        let found = c.find(bson.doc(), mongo.FindOptions { sort: bson.doc().with("_id", 1i32) })?.all<bson.Document>()?
+        let why = mismatch(bson.array(parts(d, "documents")), .Some(bson.array(found)), false, [], "the collection")
+        if !why.is_empty() { fail Wrong { what: why } }
+    }
+}
+
+priv fn fail_points(operations: Vec<bson.Document>) -> Vec<str> {
+    [text(part(part(o, "arguments"), "failPoint"), "configureFailPoint") for o in operations if text(o, "name") == "failPoint"]
+}
+
+priv fn run_test(runner: mongo.Client, url: str, file: bson.Document, case: bson.Document) needs { mongo.Io, Wire } fails { Skip, Wrong, mongo.Error } {
+    // A failed test can leave a transaction open, which would block this one.
+    let _ = try runner.database("admin").run_command(bson.doc().with("killAllSessions", bson.array<bson.Document>([])))
+    load_data(runner, file)?
+    let clients: Vec<NamedClient> = []
+    defer { for c in move clients { let NamedClient { client, .. } = move c; client.close() } }
+    open_clients(url, entities(file, case, "client"), mut clients)?
+    Wire.forget()
+    // Unsupported entities are left out, and only tests that use them are skipped.
+    let databases: Vec<NamedDatabase> = []
+    for d in entities(file, case, "database") {
+        let .Ok(client) = (try client_named(clients, text(d, "client"))) else { continue }
+        databases.push(NamedDatabase { id: text(d, "id"), owner: text(d, "client"), database: client.database(text(d, "databaseName")), options: part(d, "databaseOptions") })
+    }
+    let collections: Vec<NamedCollection> = []
+    for c in entities(file, case, "collection") {
+        let .Ok(from) = (try database_named(databases, text(c, "database"))) else { continue }
+        let own = from.database.client.collection(from.database.name, text(c, "collectionName"))
+        if (try set_options(mut own.options, from.options)) is .Err(_) || (try set_options(mut own.options, part(c, "collectionOptions"))) is .Err(_) { continue }
+        collections.push(NamedCollection { id: text(c, "id"), owner: from.owner.clone(), collection: own })
+    }
+    let sessions: Vec<NamedSession> = []
+    defer { for s in move sessions { let NamedSession { session, .. } = move s; session.close() } }
+    for s in entities(file, case, "session") {
+        let own = part(s, "sessionOptions")
+        if own.len() > 1 || (!own.is_empty() && own.get_view("causalConsistency") is .None) || own.get_view("causalConsistency") is .Some(.Bool(false)) { continue }
+        let .Ok(client) = (try client_named(clients, text(s, "client"))) else { continue }
+        let session = client.start_session()?
+        let lsid = lsid_of(session)
+        sessions.push(NamedSession { id: text(s, "id"), owner: text(s, "client"), session, lsid })
+    }
+    let ids = [(s.id.clone(), s.lsid.clone()) for s in sessions]
+    let operations = parts(case, "operations")
+    defer {
+        for name in fail_points(operations) {
+            let _ = try runner.database("admin").run_command(bson.doc().with("configureFailPoint", name).with("mode", "off"))
+        }
+    }
+    run_operations(runner, clients, databases, collections, mut sessions, operations, ids)?
+    check_events(file, case, ids)?
+    check_outcome_of(runner, case)?
+}
+
+priv fn run_operations(
+    runner: mongo.Client, clients: [NamedClient], databases: [NamedDatabase], collections: [NamedCollection], mut sessions: Vec<NamedSession>,
+    operations: Vec<bson.Document>, ids: [(str, bson.Value)],
+) needs { mongo.Io, Wire } fails { Skip, Wrong } {
+    let streams: Vec<NamedStream> = []
+    defer { for s in move streams { let NamedStream { stream, .. } = move s; stream.close() } }
+    for o in operations {
+        let name = text(o, "name")
+        if name == "createChangeStream" {
+            let made: Result<bson.Value, mongo.Error> = try { streams.push(open_stream(databases, collections, o)?); .Ok(.Null) } catch {
+                Skip { why } => fail Skip { why },
+                e => .Err(e),
+            }
+            judge(o, made, ids)?
+        } else if name == "endSession" {
+            for i in 0..sessions.len() {
+                if sessions[i].id != text(o, "object") { continue }
+                let NamedSession { session, owner, .. } = sessions.remove(i) ?? break
+                Wire.watch(owner)
+                session.close()
+                Wire.watch("")
+                break
+            }
+        } else if name == "iterateUntilDocumentOrError" {
+            judge(o, next_change(text(o, "object"), mut streams)?, ids)?
+        } else {
+            if o.contains("saveResultAsEntity") { fail Skip { why: "keeping the result of ${name}" } }
+            judge(o, perform(Stage { runner, clients, databases, collections, sessions }, o, ids)?, ids)?
+        }
+    }
+}
+
+priv const FOR_WATCH: [str; 3] = ["fullDocument", "fullDocumentBeforeChange", "showExpandedEvents"]
+
+priv fn open_stream(databases: [NamedDatabase], collections: [NamedCollection], o: bson.Document) -> NamedStream from { databases, collections } needs { mongo.Io, Wire } fails { Skip, mongo.Error } {
+    let (a, object) = (arguments_of(o), text(o, "object"))
+    let pipeline = a.read<Vec<bson.Document>>("pipeline")? ?? []
+    let options = mongo.WatchOptions { more: a.more(FOR_WATCH) }
+    a.finish()?
+    let id = text(o, "saveResultAsEntity")
+    for i in 0..collections.len() {
+        if collections[i].id != object { continue }
+        Wire.watch(collections[i].owner)
+        defer Wire.watch("")
+        return NamedStream { id, owner: collections[i].owner.clone(), stream: collections[i].collection.watch(pipeline, options)? }
+    }
+    for i in 0..databases.len() {
+        if databases[i].id != object { continue }
+        Wire.watch(databases[i].owner)
+        defer Wire.watch("")
+        return NamedStream { id, owner: databases[i].owner.clone(), stream: databases[i].database.watch(pipeline, options)? }
+    }
+    fail Skip { why: "a change stream of the whole cluster" }
+}
+
+priv fn next_change(id: str, mut streams: Vec<NamedStream>) -> Result<bson.Value, mongo.Error> needs { mongo.Io, Wire } fails { Skip, Wrong } {
+    for i in 0..streams.len() {
+        if streams[i].id != id { continue }
+        Wire.watch(streams[i].owner)
+        defer Wire.watch("")
+        return match (try streams[i].stream.next<bson.Document>(10_000)) {
+            .Ok(.Some(d)) => .Ok(.Document(d)),
+            .Ok(.None) => fail Wrong { what: "no change arrived" },
+            .Err(e) => .Err(e),
+        }
+    }
+    fail Skip { why: "an entity such as ${id}" }
+}
+
+// Files and folders
+
+/// The results of a folder.
+priv struct Score {
+    priv passed: u64 = 0,
+    /// Not for this server, or skipped by the file.
+    priv elsewhere: u64 = 0,
+    /// Counts by reason.
+    priv skipped: Map<str, u64> = Map.new<str, u64>(),
+    priv differences: Map<str, u64> = Map.new<str, u64>(),
+    priv failures: Vec<str> = [],
+}
+
+priv fn run_file(runner: mongo.Client, url: str, version: str, name: str, file: bson.Document, only: str, mut score: Score) needs { mongo.Io, Wire } {
+    for case in parts(file, "tests") {
+        let title = "${name} / ${text(case, "description")}"
+        if !title.contains(only) { continue }
+        if !fits(file, version) || !fits(case, version) || case.contains("skipReason") {
+            score.elsewhere += 1
+            continue
+        }
+        let failure: Option<str> = try {
+            run_test(runner, url, file, case)?
+            .None
+        } catch {
+            Skip { why } => {
+                score.skipped.insert(why.clone(), (score.skipped.lookup(why) ?? 0) + 1)
+                continue
+            },
+            Wrong { what } => .Some(what),
+            e => .Some("${e}"),
+        }
+        match (failure, known_difference(title)) {
+            (.None, .None) => score.passed += 1,
+            (.None, .Some(_)) => score.failures.push("${title}: passes, so remove it from DIFFERENCES"),
+            (.Some(what), .Some(d)) if what.contains(d.failure) => {
+                score.differences.insert(d.reason.clone(), (score.differences.lookup(d.reason) ?? 0) + 1)
+            },
+            (.Some(what), .Some(d)) => score.failures.push("${title}: expected a failure with '${d.failure}', but got: ${what}"),
+            (.Some(what), .None) => score.failures.push("${title}: ${what}"),
+        }
+        Wire.watch("")
+    }
+}
+
+/// A test that fails because this driver deliberately differs from MongoDB's own.
+priv struct Difference {
+    /// Parts of the file name and of the test's description.
+    priv file: str,
+    priv case: str,
+    /// Part of the expected failure. Any other failure counts as a regression.
+    priv failure: str,
+    priv reason: str,
+}
+
+priv const DIFFERENCES: [Difference; 20] = [
+    Difference { file: "aggregate-write-readPreference.json", case: "for 5.0+ server", failure: "readPreference is missing", reason: "aggregations that write always use the primary" },
+    Difference { file: "", case: "sets comment on getMore", failure: "getMore: .comment is missing", reason: "comments are sent with the first command only" },
+    Difference { file: "-serverErrors.json", case: "two connection failures", failure: "no label RetryableWriteError", reason: "is_outcome_unknown reports an uncertain write instead of a label" },
+    Difference { file: "bulkWrite.json", case: "First insertOne is never committed", failure: "the result is missing", reason: "a bulk write that never started returns only the cause" },
+    Difference { file: "abort.json", case: "two aborts", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
+    Difference { file: "abort.json", case: "abort without start", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
+    Difference { file: "abort.json", case: "abort directly after", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
+    Difference { file: "commit.json", case: "reset session state abort", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
+    Difference { file: "commit.json", case: "/ commit after", failure: "no transaction started", reason: "an aborted transaction counts as not started" },
+    Difference { file: "backpressure-retryable-abort.json", case: "", failure: "2 events instead of 4", reason: "the overload labels of MongoDB 9 aren't supported" },
+    Difference { file: "backpressure-", case: "maxAttempts=2", failure: "events instead of", reason: "the overload labels of MongoDB 9 aren't supported" },
+    Difference { file: "backpressure-", case: "", failure: "(code 112, WriteConflict)", reason: "the overload labels of MongoDB 9 aren't supported" },
+    Difference { file: "error-labels", case: "CommitResult labels to connection errors", failure: "no label RetryableWriteError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
+    Difference { file: "error-labels.json", case: "add TransientTransactionError label to connection", failure: "no label TransientTransactionError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
+    Difference { file: "do-not-retry-read-in-transaction.json", case: "", failure: "no label TransientTransactionError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
+    Difference { file: "retryable-writes.json", case: "writes are not retried", failure: "no label TransientTransactionError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
+    Difference { file: "retryable-commit.json", case: "fails after two errors", failure: "no label RetryableWriteError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
+    Difference { file: "read-concern.json", case: "ignores collection readConcern", failure: ".readConcern is there", reason: "transactions accept the collection's read concern, because they have no options" },
+    Difference { file: "transaction-options.json", case: "readPreference inherited", failure: "find should have failed", reason: "reads in a transaction always use the primary" },
+    Difference { file: "change-streams-resume-errorLabels.json", case: "does not resume if error does not", failure: "iterateUntilDocumentOrError should have failed", reason: "change streams resume after more errors than required" },
+]
+
+priv fn known_difference(title: str) -> Option<Difference> {
+    for d in DIFFERENCES { if title.contains(d.file) && title.contains(d.case) { return .Some(d.clone()) } }
+    .None
+}
+
+/// Folders of the specifications, with the fewest tests that must pass on MongoDB 7.0 and newer. This catches tests that
+/// are skipped by mistake.
+priv const FOLDERS: [(str, u64); 11] = [
+    ("crud", 195), ("retryable-reads", 200), ("retryable-writes", 100), ("transactions", 84), ("transactions-convenient-api", 23), ("sessions", 11),
+    ("change-streams", 55), ("read-write-concern", 28), ("collection-management", 6), ("run-command", 7), ("causal-consistency", 15),
+]
+
+/// Runs a folder, prints a summary, and returns the number of failures.
+priv fn run_folder(runner: mongo.Client, url: str, version: str, root: str, folder: str, at_least: u64) -> u64
+    needs { mongo.Io, std.sys.Env } fails { std.sys.IoError, std.Malformed, bson.Error } {
+    let only = std.sys.Env.var("MONGO_TEST_ONLY") ?? ""
+    let score = Score {}
+    provide { Wire.Recorder } {
+        provide { WatchedNet } {
+            for found in std.fs_ops.walk_dir("${root}/source/${folder}")? {
+                if !found.path.ends_with(".json") { continue }
+                let file = bson.Document.from_json(std.sys.Fs.read_text(found.path)?)?
+                if file.contains("schemaVersion") { run_file(runner, url, version, std.path.file_name(found.path) ?? "", file, only, mut score) }
+            }
+        }
+    }
+    if only.is_empty() && version_number(version) >= version_number("7") && score.passed < at_least {
+        score.failures.push("${folder}: ${score.passed} tests passed, expected at least ${at_least}")
+    }
+    for line in score.failures { let _ = dbg(line.clone()) }
+    for key in score.skipped.keys_view() { let _ = dbg("skipped ${score.skipped.lookup(key) ?? 0}: ${key}") }
+    for key in score.differences.keys_view() { let _ = dbg("different ${score.differences.lookup(key) ?? 0}: ${key}") }
+    let _ = dbg("${folder}: ${score.passed} passed, ${score.failures.len()} failed, ${score.elsewhere} not for this server")
+    score.failures.len()
+}
+
+/// Fails unless the server is a replica set that was started for tests, because the tests drop collections.
+priv fn require_test_server(runner: mongo.Client) needs { mongo.Io } fails { mongo.Error } {
+    let admin = runner.database("admin")
+    if !admin.run_command(bson.doc().with("hello", 1i32))?.contains("setName") { fail .Config("the shared tests need a replica set") }
+    let allowed = match admin.run_command(bson.doc().with("getParameter", 1i32).with("enableTestCommands", 1i32))?.get_view("enableTestCommands") {
+        .Some(.Bool(on)) => on,
+        .Some(v) => integer_of(v.to_owned()) is .Some(n) && n != 0,
+        .None => false,
+    }
+    if !allowed { fail .Config("the shared tests drop collections, so they need a disposable server with enableTestCommands=1") }
+}
+
+/// Folders run one at a time, because fail points affect the whole server.
+priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.Env } fails { mongo.Error, std.sys.IoError, std.Malformed, bson.Error } {
+    let runner = mongo.Client.connect(url_with(url, bson.doc().with("w", "majority")))?
+    defer runner.close()
+    require_test_server(runner)?
+    let version = text(runner.database("admin").run_command(bson.doc().with("buildInfo", 1i32))?, "version")
+    let failed: u64 = 0
+    for (folder, at_least) in FOLDERS { failed += run_folder(runner, url, version, root, folder, at_least)? }
+    failed
+}
+
+/// `MONGO_TEST_ONLY` limits the run to tests whose file name or description contains it.
+test "MongoDB's shared driver tests (set MONGODB_SPECS and MONGO_TEST_SHARED_URL to run)" {
+    provide { std.sys.Host, tls.Unaudited } {
+        let (url, root) = (std.sys.Env.var("MONGO_TEST_SHARED_URL"), std.sys.Env.var("MONGODB_SPECS"))
+        assert url is .None || root is .Some(_)
+        let failed = if url is .Some(server) && root is .Some(path) {
+            run_shared_tests(server, path) catch {
+                mongo.Error.Config(why) => {
+                    std.test.fail_msg(why)
+                    1
+                },
+                e => fail e,
+            }
+        } else {
+            0
+        }
+        assert failed == 0
+    }
+}
+
+priv fn message(request: u32, body: bson.Document) -> Vec<u8> fails { mongo.Error } {
+    let out = std.bytes.Bytes.new()
+    mongo.internal.wire.write_message(mut out, request, 0, body, .None)?
+    out.into_vec()
+}
+
+priv fn reply(to: u32, ok: i32) -> Vec<u8> fails { mongo.Error } {
+    let bytes = message(99, bson.doc().with("ok", ok))?
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(bytes.view_of()[0..8])
+    out.push_u32_le(to)
+    out.push_bytes(bytes.view_of()[12..bytes.len()])
+    out.into_vec()
+}
+
+test "command events are recorded from the bytes on the wire" {
+    let r = Recording { client: "a" }
+    let sent = message(1, bson.doc().with("ping", 1i32).with(r"$db", "x"))?
+    for m in complete(mut r, 5, sent.view_of()[0..10]) { record_command(mut r, 5, m) }
+    assert r.events.is_empty()
+    for m in complete(mut r, 5, sent.view_of()[10..sent.len()]) { record_command(mut r, 5, m) }
+    for m in complete(mut r, 5, message(2, bson.doc().with("find", "c"))?) { record_command(mut r, 5, m) }
+    for m in complete(mut r, 5, message(3, bson.doc().with("insert", "c"))?) { record_command(mut r, 5, m) }
+    for m in complete(mut r, 5, message(4, bson.doc().with("hello", 1i32))?) { record_command(mut r, 5, m) }
+    for m in complete(mut r, -6, reply(2, 0)?) { record_reply(mut r, 5, m) }
+    for m in complete(mut r, -6, reply(1, 1)?) { record_reply(mut r, 5, m) }
+    record_close(mut r, 5)
+    assert ["${e.kind} ${e.name}" for e in r.events] == [
+        "commandStartedEvent ping", "commandStartedEvent find", "commandStartedEvent insert",
+        "commandFailedEvent find", "commandSucceededEvent ping", "commandFailedEvent insert",
+    ]
+    assert r.events[4].database == "x" && r.pending.is_empty() && r.partial.is_empty()
+}

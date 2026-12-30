@@ -1,6 +1,8 @@
-# mongo: MongoDB client for Blood
+# MongoDB driver for Blood language
 
-> mongo is a MongoDB client for the Blood programming language, with transactions, change streams, connection pooling and replica set failover.
+> mongo is a MongoDB driver for the Blood programming language, with transactions, change streams, connection pooling and replica set failover.
+
+The skill for agents that write code with it: https://github.com/infinitytmbots/mongo.blood/tree/main/skills/mongo-blood
 
 ---
 
@@ -12,7 +14,7 @@ This example connects to a local MongoDB server, inserts a document and reads it
 
 > **Not for production yet.** The driver uses Blood 0.0.28 for TLS and cryptography. Neither has been audited.
 
-Tests cover MongoDB 7.0 standalone servers and replica sets. Atlas, sharded clusters and other versions remain [unverified](https://mongo.bloodpkgs.org/security-and-limits.html).
+Tests cover MongoDB 7.0, 8.0, 8.3 and 9.0, on standalone servers and replica sets. Atlas and sharded clusters remain [unverified](https://mongo.bloodpkgs.org/security-and-limits.html).
 
 ## Benchmarks
 
@@ -36,7 +38,7 @@ Package {
         Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.4" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.3" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.4" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -70,7 +72,7 @@ pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error } {
 
 Run `blood run`. On an empty database it prints `Ada was born in 1815`.
 
-## Using the client in your app
+## Using the driver in your app
 
 Share one [client](https://mongo.bloodpkgs.org/connect.html) across tasks. Functions that use it declare `needs { mongo.Io }`. Blood requires you to close clients, cursors, sessions and change streams. Use `defer` where you create each one.
 
@@ -327,6 +329,8 @@ All attempts share the client's `timeout_ms`, or two minutes by default. If the 
 
 Use `begin`, `commit` and `abort` for explicit control. A nested `begin` fails and leaves the outer transaction open. If a commit fails with the label `UnknownTransactionCommitResult`, retry `commit` on the same session before starting other work. Replaying the entire sale could decrement stock twice.
 
+Connection errors carry no labels. In your own retry loop, treat `.Network` before the commit like `TransientTransactionError`: abort and start again.
+
 ```rust
 fn commit_surely(session: mongo.Session) needs { mongo.Io } fails { mongo.Error } {
     let tries: u64 = 0
@@ -521,7 +525,7 @@ Source: https://mongo.bloodpkgs.org/security-and-limits.html
 
 # Security and limits
 
-Tests cover MongoDB 7.0 on standalone servers and replica sets. The wire version check rejects servers older than 4.2. Other versions, Atlas and sharded deployments remain unverified.
+CI tests MongoDB 7.0, 8.0, 8.3 and 9.0: replica sets with injected failures, compression and failover, a standalone server with TLS and SCRAM, and MongoDB's shared driver tests. The wire version check rejects servers older than 4.2. Atlas and sharded deployments remain unverified.
 
 ## Security
 
@@ -1464,7 +1468,7 @@ pub struct ServerError {
     /// The code's name, such as `Unauthorized`. Empty if the server didn't send it.
     pub name: str,
     pub message: str,
-    /// Structured errInfo, when supplied by the server.
+    /// The server's `errInfo`, or `keyPattern` and `keyValue` for a duplicate key.
     pub details: bson.Document = bson.Document.new(),
     /// Labels such as `TransientTransactionError`.
     pub labels: Vec<str> = [],

@@ -36,6 +36,8 @@ All attempts share the client's `timeout_ms`, or two minutes by default. If the 
 
 Use `begin`, `commit` and `abort` for explicit control. A nested `begin` fails and leaves the outer transaction open. If a commit fails with the label `UnknownTransactionCommitResult`, retry `commit` on the same session before starting other work. Replaying the entire sale could decrement stock twice.
 
+Connection errors carry no labels. In your own retry loop, treat `.Network` before the commit like `TransientTransactionError`: abort and start again.
+
 ```rust
 fn commit_surely(session: mongo.Session) needs { mongo.Io } fails { mongo.Error } {
     let tries: u64 = 0

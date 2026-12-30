@@ -18,6 +18,17 @@ test "a reply without ok: 1 is an error with the server's code and labels" {
     assert failure(bson.doc()) == "MongoDB error: the reply has no reason (code 0)"
 }
 
+test "an error names the key that was a duplicate, or the rule that failed" {
+    let key = bson.doc().with("keyPattern", bson.doc().with("x", 1i32)).with("keyValue", bson.doc().with("x", "foo"))
+    let duplicate = bson.doc().with("ok", 0i32).with("code", 11000i32).with("errmsg", "E11000")
+    for e in key.entries() { duplicate.push_value(e.key, e.value.clone()) }
+    assert (try mongo.internal.command.check(duplicate)) is .Err(.Server(s)) && s.details == key
+    let info = bson.doc().with("failingDocumentId", 1i32)
+    let invalid = bson.doc().with("ok", 0i32).with("code", 121i32).with("errmsg", "Document failed validation").with("errInfo", info)
+    assert (try mongo.internal.command.check(invalid)) is .Err(.Server(s)) && s.details == info
+    assert (try mongo.internal.command.check(bson.doc().with("ok", 0i32))) is .Err(.Server(s)) && s.details.is_empty()
+}
+
 test "write replies add up, and failures keep their position in your list" {
     let total = mongo.internal.command.Outcome.new()
     total.add_insert(bson.doc().with("ok", 1i32).with("n", 2i32), [0u64, 1])?

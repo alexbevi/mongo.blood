@@ -1,13 +1,14 @@
-title: "mongo: MongoDB client for Blood"
-description: "mongo is a MongoDB client for the Blood programming language, with transactions, change streams, connection pooling and replica set failover."
+title: "MongoDB driver for Blood language"
+description: "mongo is a MongoDB driver for the Blood programming language, with transactions, change streams, connection pooling and replica set failover."
+version: 0.2.4
 remote_theme: just-the-docs/just-the-docs@v0.12.0
-plugins: [jekyll-remote-theme, jekyll-seo-tag, jekyll-sitemap]
+plugins: [jekyll-remote-theme, jekyll-sitemap]
 url: https://mongo.bloodpkgs.org
 baseurl: ""
 color_scheme: blood
 defaults:
   - scope: { path: "" }
-    values: { layout: default, image: { path: /assets/preview.png, width: 1200, height: 630, alt: "mongo: MongoDB client for Blood" } }
+    values: { layout: default, image: { path: /assets/preview.png, width: 1200, height: 630, alt: "mongo: MongoDB driver for Blood language" } }
 heading_anchors: true
 aux_links:
   GitHub: https://github.com/infinitytmbots/mongo.blood
@@ -15,9 +16,6 @@ aux_links:
 callouts:
   warning: { title: Warning, color: red }
   note: { title: Note, color: grey-dk }
-webmaster_verifications:
-  google: VfrnesQL1JadliwrBFl6S8ZgyPVktYTCD3TSjGJ-7ak
-author: Joshua Varghese
-twitter:
-  username: joshuav003
-  card: summary_large_image
+# For _includes/seo.html
+author: { name: Joshua Varghese, twitter: joshuav003 }
+repository_url: https://github.com/infinitytmbots/mongo.blood

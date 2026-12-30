@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.4
+
+For Blood 0.0.26. Fixes found with MongoDB's shared driver tests. The public API is unchanged.
+
+- `Client.database_names` and `Session.abort` retry once after a connection failure. Before, a lost abort could leave a transaction's locks in place until the server timed it out.
+- The client's read concern now applies to transactions that begin with a write.
+- Writes in a session are causally consistent with its earlier operations, as reads already were.
+- `find` sends a `batchSize` of `limit + 1` when `batch_size` equals `limit`, as the CRUD specification requires.
+- `ServerError.details` has `keyPattern` and `keyValue` for duplicate keys in `find_one_and_update` and `find_one_and_replace`.
+- An empty `authSource=` is an error. Before, it was ignored with a warning.
+- `Session.begin` and `Session.commit` use the error messages of the transactions specification, such as `transaction already in progress`.
+
+Testing and documentation:
+
+- CI runs on MongoDB 7.0, 8.0, 8.3 and 9.0, including the shared driver tests.
+- Added a [skill for coding agents](skills/mongo-blood/SKILL.md).
+
 ## 0.2.3
 
 For Blood 0.0.26 and its connection pool, Snappy and TLS packages. The public API is unchanged.

@@ -109,7 +109,15 @@ pub fn Client.collection(c: Client, database: view str, name: view str) -> Colle
 
 /// The names of all databases the login may see.
 pub fn Client.database_names(c: Client) -> Vec<str> needs { Io } fails { Error } {
-    let reply = c.database("admin").run_command(bson.doc().with("listDatabases", 1i32).with("nameOnly", true))?
+    let call = Call {
+        database: "admin",
+        body: bson.doc().with("listDatabases", 1i32).with("nameOnly", true),
+        kind: .Read,
+        need: .Read(ReadPreference {}),
+        retry: true,
+        deadline: call_deadline(c.config.timeout_ms),
+    }
+    let reply = run_once(c, .None, call)?
     let found = decode<Vec<bson.Document>>(reply, "databases")?
     [d.get<str>("name") ?? "" for d in found]
 }

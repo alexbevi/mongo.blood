@@ -1,0 +1,117 @@
+/// Value matching for MongoDB's shared driver tests: "Evaluating Matches" in
+/// https://github.com/mongodb/specifications/blob/master/source/unified-test-format/unified-test-format.md
+namespace mongo.tests
+
+priv fn integer_of(v: bson.Value) -> Option<i64> {
+    match v { .Int32(n) => .Some(n.to_i64()), .Int64(n) => .Some(n), _ => .None }
+}
+
+/// Numbers match across types. Integers are never compared as doubles, which can't hold all of them.
+priv fn same_value(a: bson.Value, b: bson.Value) -> bool {
+    if integer_of(a) is .Some(x) && integer_of(b) is .Some(y) { return x == y }
+    if a is .Double(x) && integer_of(b) is .Some(n) { return same_as_integer(x, n) }
+    if b is .Double(x) && integer_of(a) is .Some(n) { return same_as_integer(x, n) }
+    a == b
+}
+
+priv fn same_as_integer(x: f64, n: i64) -> bool {
+    x >= -9_223_372_036_854_775_808.0 && x < 9_223_372_036_854_775_808.0 && x == n.to_f64() && x.to_i64() == n
+}
+
+priv fn type_name(v: bson.Value) -> str {
+    match v.kind() {
+        .Double => "double", .Str => "string", .Document => "object", .Array => "array", .Binary => "binData", .ObjectId => "objectId",
+        .Bool => "bool", .DateTime => "date", .Null => "null", .Int32 => "int", .Int64 => "long", .Timestamp => "timestamp",
+        .Decimal128 => "decimal", .Regex => "regex", _ => "other",
+    }
+}
+
+/// `{$$name: argument}`, if `v` is one.
+priv fn operator_of(v: bson.Value) -> Option<(str, bson.Value)> {
+    let .Document(d) = v else { return .None }
+    if d.len() != 1 { return .None }
+    let e = d.entries()[0]
+    if e.key.starts_with(r"$$") { .Some((e.key.clone(), e.value.clone())) } else { .None }
+}
+
+/// Why `actual` isn't what `expected` describes, or `""`. `root` allows more fields than expected.
+/// `ids` has the `lsid` of each session.
+priv fn mismatch(expected: bson.Value, actual: Option<bson.Value>, root: bool, ids: [(str, bson.Value)], at: str = "") -> str {
+    if operator_of(expected) is .Some((name, argument)) { return operator_mismatch(name, argument, actual, root, ids, at) }
+    let .Some(got) = actual else { return "${at} is missing" }
+    match expected {
+        .Document(want) => {
+            let .Document(have) = got else { return "${at} is a ${type_name(got)}" }
+            for e in want.entries() {
+                let value: Option<bson.Value> = if have.get_view(e.key) is .Some(v) { .Some(v.to_owned()) } else { .None }
+                let why = mismatch(e.value, value, false, ids, "${at}.${e.key}")
+                if !why.is_empty() { return why }
+            }
+            if !root {
+                for e in have.entries() { if !want.contains(e.key) { return "${at}.${e.key} is too much" } }
+            }
+            ""
+        },
+        .Array(want) => {
+            let .Array(have) = got else { return "${at} is a ${type_name(got)}" }
+            if want.len() != have.len() { return "${at} has ${have.len()} items instead of ${want.len()}" }
+            for i in 0..want.len() {
+                let why = mismatch(want[i], .Some(have[i].clone()), false, ids, "${at}[${i}]")
+                if !why.is_empty() { return why }
+            }
+            ""
+        },
+        _ => {
+            if same_value(expected, got) { "" } else { "${at} is ${got} instead of ${expected}" }
+        },
+    }
+}
+
+priv fn operator_mismatch(name: str, argument: bson.Value, actual: Option<bson.Value>, root: bool, ids: [(str, bson.Value)], at: str) -> str {
+    match name {
+        r"$$exists" => {
+            let wanted = argument == .Bool(true)
+            if actual.is_some() == wanted { "" } else if wanted { "${at} is missing" } else { "${at} is there" }
+        },
+        r"$$unsetOrMatches" => if actual is .None { "" } else { mismatch(argument, actual, root, ids, at) },
+        r"$$type" => {
+            let .Some(got) = actual else { return "${at} is missing" }
+            let wanted: Vec<bson.Value> = if argument is .Array(many) { many.clone() } else { [argument.clone()] }
+            if wanted.contains(.Str(type_name(got))) { "" } else { "${at} is a ${type_name(got)}" }
+        },
+        r"$$sessionLsid" => {
+            for (session, id) in ids {
+                if argument.as_str_view() is .Some(asked) && asked == session { return mismatch(id, actual, false, ids, at) }
+            }
+            "${at} names an unknown session"
+        },
+        _ => "${at} uses ${name}, which this runner doesn't know",
+    }
+}
+
+priv fn json(text: str) -> bson.Value fails { bson.Error } { .Document(bson.Document.from_json(text)?) }
+
+test "the comparison of the shared tests notices each kind of difference" {
+    let actual: Option<bson.Value> = .Some(json(r#"{"a":1,"b":{"c":[1,"x"]},"d":null}"#)?)
+    let ids: Vec<(str, bson.Value)> = [("s", .Int32(1)), ("t", .Int32(2))]
+    let same = [
+        r#"{"a":1}"#, r#"{"a":1.0}"#, r#"{"a":{"$numberLong":"1"}}"#, r#"{"d":null,"b":{"c":[1,"x"]}}"#, r#"{"a":{"$$exists":true}}"#, r#"{"z":{"$$exists":false}}"#,
+        r#"{"d":{"$$exists":true}}"#, r#"{"z":{"$$unsetOrMatches":9}}"#, r#"{"a":{"$$unsetOrMatches":1}}"#, r#"{"a":{"$$type":"int"}}"#,
+        r#"{"a":{"$$type":["long","int"]}}"#, r#"{"b":{"c":{"$$type":"array"}}}"#, r#"{"a":{"$$sessionLsid":"s"}}"#,
+    ]
+    for text in same { assert mismatch(json(text)?, actual, true, ids) == "" }
+    let different = [
+        r#"{"a":2}"#, r#"{"a":1.5}"#, r#"{"a":"1"}"#, r#"{"z":1}"#, r#"{"z":null}"#, r#"{"b":{}}"#, r#"{"b":{"c":[1]}}"#, r#"{"b":{"c":["x",1]}}"#,
+        r#"{"a":{"$$exists":false}}"#, r#"{"z":{"$$exists":true}}"#, r#"{"a":{"$$unsetOrMatches":2}}"#, r#"{"a":{"$$type":"long"}}"#,
+        r#"{"z":{"$$type":"int"}}"#, r#"{"a":{"$$sessionLsid":"t"}}"#, r#"{"a":{"$$sessionLsid":"u"}}"#, r#"{"a":{"$$other":1}}"#, r#"{"a":{}}"#, r#"{"b":[]}"#,
+    ]
+    for text in different { assert mismatch(json(text)?, actual, true, ids) != "" }
+    let big: Option<bson.Value> = .Some(json(r#"{"n":{"$numberLong":"9007199254740993"}}"#)?)
+    assert mismatch(json(r#"{"n":{"$numberLong":"9007199254740993"}}"#)?, big, true, ids) == ""
+    for text in [r#"{"n":{"$numberLong":"9007199254740992"}}"#, r#"{"n":{"$numberDouble":"9007199254740992.0"}}"#] {
+        assert mismatch(json(text)?, big, true, ids) != ""
+    }
+    // Only the outermost document may have more fields.
+    assert mismatch(json(r#"{"a":1}"#)?, actual, false, ids) != ""
+    assert mismatch(json(r#"{"a":1}"#)?, .None, true, ids) != ""
+}

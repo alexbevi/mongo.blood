@@ -6,7 +6,7 @@ nav_order: 8
 
 # Security and limits
 
-Tests cover MongoDB 7.0 on standalone servers and replica sets. The wire version check rejects servers older than 4.2. Other versions, Atlas and sharded deployments remain unverified.
+CI tests MongoDB 7.0, 8.0, 8.3 and 9.0: replica sets with injected failures, compression and failover, a standalone server with TLS and SCRAM, and MongoDB's shared driver tests. The wire version check rejects servers older than 4.2. Atlas and sharded deployments remain unverified.
 
 ## Security
 

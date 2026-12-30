@@ -1,0 +1,72 @@
+{%- comment -%}
+  What search engines, link previews and AI tools read about a page. The home page has the site's title. The others
+  have their own before it, and those of the reference say what they are.
+{%- endcomment -%}
+{%- assign home = '/' | absolute_url -%}
+{%- assign url = page.url | replace: '/index.html', '/' | absolute_url -%}
+{%- assign reference_url = '/reference/' | absolute_url -%}
+{%- assign is_reference = false -%}
+{%- if url contains reference_url -%}{%- assign is_reference = true -%}{%- endif -%}
+{%- if url == reference_url -%}{%- assign topic = 'API reference' -%}
+{%- elsif is_reference -%}{%- assign topic = page.title | append: ' reference' -%}
+{%- else -%}{%- assign topic = page.title -%}{%- endif -%}
+{%- if page.url == '/' -%}{%- assign title = site.title -%}
+{%- else -%}{%- assign title = topic | append: ' | ' | append: site.title -%}{%- endif -%}
+{%- assign about = page.description | default: site.description -%}
+{%- assign image = page.image.path | absolute_url -%}
+<title>{{ title | escape }}</title>
+<meta name="description" content="{{ about | escape }}">
+<meta name="author" content="{{ site.author.name | escape }}">
+<link rel="canonical" href="{{ url }}">
+<meta property="og:type" content="{% if page.url == '/' %}website{% else %}article{% endif %}">
+<meta property="og:site_name" content="{{ site.title | escape }}">
+<meta property="og:title" content="{{ title | escape }}">
+<meta property="og:description" content="{{ about | escape }}">
+<meta property="og:url" content="{{ url }}">
+<meta property="og:image" content="{{ image }}">
+<meta property="og:image:width" content="{{ page.image.width }}">
+<meta property="og:image:height" content="{{ page.image.height }}">
+<meta property="og:image:alt" content="{{ page.image.alt | escape }}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@{{ site.author.twitter }}">
+<meta name="twitter:creator" content="@{{ site.author.twitter }}">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "{{ home }}#library",
+      "name": "mongo.blood",
+      "alternateName": {{ site.title | jsonify }},
+      "description": {{ site.description | jsonify }},
+      "url": "{{ home }}",
+      "codeRepository": "{{ site.repository_url }}",
+      "sameAs": ["{{ site.repository_url }}"],
+      "programmingLanguage": { "@type": "ComputerLanguage", "name": "Blood", "url": "https://blood-lang.org/" },
+      "version": "{{ site.version }}",
+      "license": "https://opensource.org/license/mit",
+      "author": {
+        "@type": "Person",
+        "name": {{ site.author.name | jsonify }},
+        "url": "https://github.com/infinitytmbots",
+        "sameAs": ["https://x.com/{{ site.author.twitter }}"]
+      }
+    },
+    { "@type": "WebSite", "@id": "{{ home }}#site", "name": {{ site.title | jsonify }}, "url": "{{ home }}", "about": { "@id": "{{ home }}#library" } }
+    {%- if page.url != '/' %},
+    {
+      "@type": "{% if is_reference %}APIReference{% else %}TechArticle{% endif %}",
+      "headline": {{ topic | jsonify }},
+      "description": {{ about | jsonify }},
+      "url": "{{ url }}",
+      "image": "{{ image }}",
+      "inLanguage": "en",
+      "about": { "@id": "{{ home }}#library" },
+      "author": { "@type": "Person", "name": {{ site.author.name | jsonify }}, "url": "https://github.com/infinitytmbots" },
+      "isPartOf": { "@id": "{{ home }}#site" }
+    }
+    {%- endif %}
+  ]
+}
+</script>

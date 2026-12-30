@@ -161,3 +161,54 @@ test "official credential disclosure tests (set MONGODB_SPECS to run)" {
         assert root is .None || t.cases >= 100
     }
 }
+
+/// Translates a concern from the test files to the fields of a command.
+priv fn concern_json(want: std.json.Value) -> bson.Document from {} {
+    let given = as_document(want)
+    let out = bson.doc()
+    for (from, to) in [("w", "w"), ("journal", "j"), ("wtimeoutMS", "wtimeout"), ("level", "level")] {
+        if given.get_view(from) is .Some(v) { out.push_value(to, v.to_owned()) }
+    }
+    out
+}
+
+test "official concern and login tests (set MONGODB_SPECS to run)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = Tally {}
+        let root = std.sys.Env.var("MONGODB_SPECS")
+        if root is .Some(path) {
+            for (name, case) in spec_cases(path, "read-write-concern/tests/connection-string")? {
+                t.cases += 1
+                let parsed = try mongo.Config.from_url(text_of(case, "uri"))
+                if !flag_of(case, "valid") {
+                    check(mut t, name, "should be refused or warn", if parsed is .Ok(c) { !c.warnings.is_empty() } else { true })
+                    continue
+                }
+                let .Ok(c) = parsed else { check(mut t, name, "should be accepted", false); continue }
+                let level = if c.read_concern.is_empty() { bson.doc() } else { bson.doc().with("level", c.read_concern) }
+                if case.get_view("readConcern") is .Some(want) { check(mut t, name, "read concern ${level}", level == concern_json(want.to_owned())) }
+                if case.get_view("writeConcern") is .Some(want) {
+                    let got = mongo.internal.command.write_concern(c.write_concern)
+                    check(mut t, name, "write concern ${got}", mismatch(.Document(concern_json(want.to_owned())), .Some(.Document(got)), false, []) == "")
+                }
+            }
+            for (name, case) in spec_cases(path, "auth/tests/legacy")? {
+                t.cases += 1
+                let parsed = try mongo.Config.from_url(text_of(case, "uri"))
+                if parsed is .Err(.Unsupported(what)) { t.unsupported.push("${name}: $what"); continue }
+                if !flag_of(case, "valid") { check(mut t, name, "should be refused", parsed is .Err(_)); continue }
+                let .Ok(c) = parsed else { check(mut t, name, "should be accepted", false); continue }
+                let want = sub(case, "credential")
+                let .Some(login) = c.credentials else { check(mut t, name, "should log in", !want.is_object()); continue }
+                check(mut t, name, "name", login.username == text_of(want, "username"))
+                check(mut t, name, "password", login.password == text_of(want, "password"))
+                check(mut t, name, "source ${login.source}", login.source == text_of(want, "source"))
+                let mechanism = match login.mechanism { .Some(.ScramSha1) => "SCRAM-SHA-1", .Some(.ScramSha256) => "SCRAM-SHA-256", .None => "" }
+                check(mut t, name, "mechanism ${mechanism}", mechanism == text_of(want, "mechanism"))
+            }
+            report(t, "concerns and logins")
+        }
+        assert t.failures.is_empty()
+        assert root is .None || (t.cases >= 40 && t.cases > t.unsupported.len() + 20)
+    }
+}

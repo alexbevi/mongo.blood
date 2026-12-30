@@ -1,0 +1,168 @@
+/// Boundary values and option lists.
+namespace mongo.tests
+
+test "a port is between 1 and 65535" {
+    assert mongo.Address.parse("a:1")?.port == 1 && mongo.Address.parse("a:65535")?.port == 65535
+    for bad in ["a:0", "a:65536", "a:-1", "a:", "a:1x", "[::1]:0", "[::1]:65536"] { assert (try mongo.Address.parse(bad)) is .Err(.Config(_)) }
+}
+
+test "an app name has up to 128 bytes" {
+    let (longest, longer) = ("a".repeat(128), "a".repeat(129))
+    let config = mongo.Config.from_url("mongodb://a/?appName=${longest}")?
+    assert config.app_name == longest && config.warnings.is_empty()
+    config.validate()?
+    let skipped = mongo.Config.from_url("mongodb://a/?appName=${longer}")?
+    assert skipped.app_name.is_empty() && skipped.warnings.len() == 1
+    assert (try mongo.Config { hosts: [mongo.Address { host: "a" }], app_name: longer }.validate()) is .Err(.Config(_))
+}
+
+/// A DNS answer with a chain of CNAME records from `a0`. It ends with the text `x`, or at `a0` again if `round`.
+priv fn chain(links: u64, round: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in [0x1234u16, 0x8180, 1, links.to_u16() + 1, 0, 0] { out.push_u16_be(n) }
+    push_name(mut out, 0)
+    for n in [16u16, 1] { out.push_u16_be(n) }
+    for i in 0..links { push_alias(mut out, i, i + 1) }
+    if round { push_alias(mut out, links, 0) } else {
+        push_name(mut out, links)
+        for n in [16u16, 1, 0, 0, 2] { out.push_u16_be(n) }
+        out.push_bytes([1, 'x'])
+    }
+    out
+}
+
+priv fn push_name(mut out: Vec<u8>, i: u64) {
+    let name = "a${i}"
+    out.push(name.len().to_u8())
+    out.push_bytes(std.bytes.of_str(name))
+    out.push(0)
+}
+
+priv fn push_alias(mut out: Vec<u8>, from: u64, to: u64) {
+    push_name(mut out, from)
+    let target: Vec<u8> = []
+    push_name(mut target, to)
+    for n in [5u16, 1, 0, 0, target.len().to_u16()] { out.push_u16_be(n) }
+    out.push_bytes(target)
+}
+
+test "DNS follows up to 16 aliases, and none in a circle" {
+    for links in [0u64, 1, 2, 15, 16] {
+        assert mongo.internal.dns.answer(0x1234, "a0", .Txt, chain(links, false))? is .Txt(texts) && texts == ["x"]
+    }
+    assert (try mongo.internal.dns.answer(0x1234, "a0", .Txt, chain(17, false))) is .Err(.Config(_))
+    for links in [0u64, 1, 5, 15] { assert (try mongo.internal.dns.answer(0x1234, "a0", .Txt, chain(links, true))) is .Err(.Config(_)) }
+}
+
+/// Fails every socket, so that no name server answers.
+priv layer SilentNet: std.sys.Net needs { std.sys.Net } {
+    fn socket(_family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENETUNREACH, "") }
+    ..
+}
+
+/// The error from connecting to a `mongodb+srv://` name with this `/etc/resolv.conf`.
+priv fn with_resolv_conf(text: str) -> str needs { mongo.Io } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, SilentNet } {
+        std.sys.Fs.make_dir_all("/etc")?
+        std.sys.write_text("/etc/resolv.conf", text)?
+        match move (try mongo.Client.connect("mongodb+srv://a.example.com/")) {
+            .Ok(client) => { client.close(); "connected" },
+            .Err(e) => "$e",
+        }
+    }
+}
+
+test "only lines with a name server's address count in resolv.conf" {
+    provide { std.sys.Host, tls.Disabled } {
+        for text in ["", "nameserver\n", "nameserver not-an-address\n", "options 127.0.0.1\n", "# nameserver 127.0.0.1\nsearch example.com\n"] {
+            assert with_resolv_conf(text)?.contains("has none")
+        }
+        for text in ["nameserver 127.0.0.1\n", "search a b\n\nnameserver   ::1  # local\n", "nameserver\nnameserver 127.0.0.1"] {
+            assert !with_resolv_conf(text)?.contains("has none")
+        }
+    }
+}
+
+namespace mongo
+
+priv fn extras_of(target: ExtraFor) -> Vec<str> {
+    match target {
+        .Find => ["collation", "hint", "comment", "let", "min", "max", "allowDiskUse", "returnKey", "showRecordId", "noCursorTimeout", "allowPartialResults"],
+        .Aggregate => ["collation", "hint", "comment", "let", "allowDiskUse", "bypassDocumentValidation"],
+        .Update => ["collation", "hint", "sort"],
+        .Modify => ["collation", "hint", "comment", "let", "arrayFilters", "bypassDocumentValidation"],
+        .Index => [
+            "collation", "weights", "sparse", "hidden", "wildcardProjection", "default_language", "language_override", "textIndexVersion", "2dsphereIndexVersion",
+            "bits", "min", "max", "storageEngine", "v", "background",
+        ],
+        .Create => [
+            "capped", "size", "max", "validator", "validationLevel", "validationAction", "collation", "timeseries", "expireAfterSeconds", "clusteredIndex",
+            "changeStreamPreAndPostImages", "indexOptionDefaults", "storageEngine", "viewOn", "pipeline", "comment",
+        ],
+        .Watch => ["startAfter", "startAtOperationTime", "fullDocumentBeforeChange", "showExpandedEvents", "fullDocument"],
+    }
+}
+
+test "each command takes its own extra options, and those of others only if it has them too" {
+    let all: [ExtraFor; 7] = [.Find, .Aggregate, .Update, .Modify, .Index, .Create, .Watch]
+    for target in all {
+        let own = extras_of(target)
+        for other in all {
+            for key in extras_of(other) {
+                let body = bson.doc()
+                let taken = (try add_more(mut body, bson.doc().with(key, 1i32), target)) is .Ok(_)
+                assert taken == own.contains(key) && body.contains(key) == taken
+            }
+        }
+    }
+}
+
+priv fn reuses(c: Client) -> bool needs { Io } fails { Error } {
+    let .Some(lease) = check_out(c, Address { host: FAKE_HOST }, true, NO_DEADLINE)? else { return false }
+    let fresh = lease.fresh
+    check_in(c, move lease)
+    !fresh
+}
+
+test "a connection is used again, unless its server failed in the meantime" {
+    provide { std.sys.Host, tls.Disabled } {
+        let fake = Fake.new()?
+        defer fake.close()
+        let (c, address) = (fake.client(), Address { host: FAKE_HOST })
+        assert reuses(c)? && reuses(c)?
+        let .Some(lease) = check_out(c, address, true, NO_DEADLINE)? else { assert false; return }
+        change_topology(c) { mut t => t.on_unreachable(address, "gone") }
+        check_in(c, move lease)
+        assert !reuses(c)? && reuses(c)?
+    }
+}
+
+test "only errors about the server itself make the client look at it again" {
+    provide { std.sys.Host, tls.Disabled } {
+        // Unauthorized, DuplicateKey, NotWritablePrimary, InterruptedAtShutdown.
+        for (code, known, reused) in [(13i32, true, true), (11000, true, true), (10107, false, true), (11600, false, false)] {
+            let fake = Fake.new()?
+            defer fake.close()
+            let c = fake.client()
+            fake.reply("count", .Error { code, message: "refused" })
+            assert (try c.database("app").run_command(bson.doc().with("count", "pets"))) is .Err(_)
+            let still_known = std.sync.Shared.with_mutex(c.state) { mut s => s.topology.server(Address { host: FAKE_HOST }) is .Some(at) && at.kind is .Primary }
+            assert still_known == known && reuses(c)? == reused
+        }
+    }
+}
+
+test "a frozen server is given the connect timeout to answer, or 10 seconds if there is none" {
+    provide { std.sys.Host, tls.Disabled } {
+        // The backlog accepts the connection, and nothing answers.
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let address = Address { host: "127.0.0.1", port: std.sys.Net.local_port(listener)? }
+        for (connect_timeout_ms, deadline_ms, least, most) in [(0u64, 200u64, 200u64, 9_000u64), (200, 9_000, 200, 8_000)] {
+            let start = std.sys.Clock.now()
+            assert !still_answers(address, Config { connect_timeout_ms, ..plain_config() }, .None, deadline_after(deadline_ms))
+            let took = since(start, std.sys.Clock.now()) / MS
+            assert took >= least && took < most
+        }
+    }
+}

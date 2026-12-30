@@ -19,6 +19,14 @@ test "names that DNS can't carry are refused" {
     for bad in ["", ".", "a..b", "x".repeat(64), "a.".repeat(130), "a b", "bücher.de"] { assert (try mongo.internal.dns.question(1, bad, .Srv)) is .Err(.Config(_)) }
 }
 
+test "a server's name with a character that would mislead is refused" {
+    // The SRV target is `a?b`, with the character under test in place of `?`.
+    for (character, fine) in [("2d", true), ("5f", true), ("78", true), ("2e", false), ("00", false), ("80", false), ("ff", false)] {
+        let reply = unhex("1234 8180 0001 0001 0000 0000 016100 0021 0001 c00c 0021 0001 00000000 000b 0000 0000 6989 0361".concat(character).concat("6200"))
+        assert (try mongo.internal.dns.answer(0x1234, "a", .Srv, reply)) is .Ok(_) == fine
+    }
+}
+
 test "SRV answers read back, compressed names included" {
     let bytes = srv_answer()
     let .Srv(records) = mongo.internal.dns.answer(0x1234, "_mongodb._tcp.test1.test.build.10gen.cc", .Srv, bytes)? else { assert false; return }

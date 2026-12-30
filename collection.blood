@@ -164,7 +164,11 @@ priv fn find_cursor(c: Collection, filter: bson.Document, options: FindOptions, 
     set(mut body, "projection", options.projection)
     if options.skip > 0 { body.insert("skip", options.skip) }
     if single { body.insert("limit", 1i32) } else if options.limit > 0 { body.insert("limit", options.limit) }
-    if !single && options.batch_size > 0 { body.insert("batchSize", options.batch_size) }
+    if !single && options.batch_size > 0 {
+        // The CRUD specification requires limit + 1 if both are equal.
+        let batch = options.batch_size.to_u64()
+        body.insert("batchSize", if batch == options.limit { batch + 1 } else { batch })
+    }
     add_more(mut body, options.more, .Find)?
     if single { body.insert("singleBatch", true) }
     query(c.client, c.session, move read_call(c, move body)?, c.name, c.timeout_ms(), options.batch_size)?
@@ -589,7 +593,7 @@ priv fn manage(client: Client, session: Option<view Session>, database: str, con
     needs { Io } fails { Error } {
     if !in_transaction(session) && concern.w == .Some(.Nodes(0)) { fail .Argument("database and collection changes require acknowledged writes") }
     set(mut body, "writeConcern", internal.command.write_concern(concern))
-    let reply = run_once(client, session, Call { database: database.clone(), body, kind: .Other, need: .Write, deadline: call_deadline(timeout_ms) })?
+    let reply = run_once(client, session, Call { database: database.clone(), body, kind: .Other, need: .Write, follows: true, deadline: call_deadline(timeout_ms) })?
     internal.command.check_concern(reply)?
 }
 
