@@ -58,6 +58,11 @@ test "malformed connection strings are refused" {
     }
 }
 
+test "an empty authSource is a mistake, not a login somewhere else" {
+    assert refused("mongodb://user:secret@a/app?authSource=") && refused("mongodb://a/?authSource=")
+    assert login_source("mongodb://user:secret@a/app")? == "app"
+}
+
 test "options that would change what is safe are refused, not ignored" {
     let bad: Vec<str> = [
         "mongodb://h/?tls=true&tlsInsecure=true", "mongodb://h/?tls=true&tlsAllowInvalidCertificates=true", "mongodb://h/?tls=true&tlsAllowInvalidHostnames=true",
@@ -97,6 +102,7 @@ test "a mistake in a TLS option fails instead of connecting in plain text" {
 test "names and passwords never show up in printed configuration or errors" {
     let c = config("mongodb://ada:hunter2@h")?
     assert !"$c".contains("hunter2") && !"$c".contains("ada") && "$c".contains("<redacted>")
+    assert !"$c".contains("srv_name") && "${config("mongodb+srv://a.b.c")?}".contains("srv_name: a.b.c")
     let e = (try mongo.Config.from_url("mongodb://ada:hunt%er2@h")).err()
     assert e is .Some(_)
     assert !"$e".contains("hunt") && !"$e".contains("ada")

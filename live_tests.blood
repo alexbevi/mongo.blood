@@ -264,11 +264,16 @@ test "live: unacknowledged writes, concerns and time limits" {
         let e = failure_of(try { log.find(slow)?.all<bson.Document>()? })
         assert e is .Timeout { .. } || e.code() == .Some(50)
         assert std.sys.Clock.now() - started < 1_500_000_000
-        // Each batch has the whole limit to itself.
-        log.options.timeout_ms = .Some(1_000)
+        // The timeout applies to each batch: it covers two documents, and the query returns five.
+        // MongoDB 9.0 takes about three times as long for the same `sleep`, so measure one first.
+        log.options.timeout_ms = .None
         log.insert_many([bson.doc(), bson.doc(), bson.doc()])?
-        let steady = log.find(bson.doc().with(r"$where", "sleep(400) || true"), mongo.FindOptions { batch_size: 1 })?
-        assert steady.all<bson.Document>()?.len() == 5
+        let sleepy = bson.doc().with(r"$where", "sleep(400) || true")
+        let before = std.sys.Clock.now()
+        let _: Option<bson.Document> = log.find_one(sleepy)?
+        let one_ms = (std.sys.Clock.now() - before) / 1_000_000
+        log.options.timeout_ms = .Some(one_ms * 5 / 2)
+        assert log.find(sleepy, mongo.FindOptions { batch_size: 1 })?.all<bson.Document>()?.len() == 5
         log.options.timeout_ms = .None
         log.drop()?
     }

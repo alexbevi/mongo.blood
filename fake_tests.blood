@@ -218,6 +218,42 @@ priv fn refusal(code: i32, labels: Vec<str>) -> mongo.FakeReply {
     .Document(bson.doc().with("ok", 0i32).with("code", code).with("errmsg", "refused").with("errorLabels", labels))
 }
 
+test "database names and an abort are tried again after a broken connection" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        fake.reply("listDatabases", .Disconnect)
+        fake.reply("listDatabases", .Document(bson.doc().with("databases", bson.array([bson.doc().with("name", "a"), bson.doc().with("name", "b")]))))
+        assert fake.client().database_names()? == ["a", "b"]
+        let session = fake.client().start_session()?
+        defer session.close()
+        session.begin()?
+        let _ = session.collection("app", "pets").insert_one(bson.doc().with("_id", 1i32))?
+        fake.reply("abortTransaction", .Disconnect)
+        session.abort()
+        session.begin()?
+        let _ = session.collection("app", "pets").insert_one(bson.doc().with("_id", 2i32))?
+        fake.reply("abortTransaction", .Error { code: 251, message: "no such transaction" })
+        session.abort()
+        assert [s.name() for s in fake.sent()]
+            == ["listDatabases", "listDatabases", "insert", "abortTransaction", "abortTransaction", "insert", "abortTransaction"]
+    }
+}
+
+test "batchSize is one more than limit if both are equal" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        for (limit, batch, sent) in [(4u64, 4u32, 5i64), (4, 3, 3), (4, 5, 5), (0, 4, 4)] {
+            fake.reply("find", .Documents([]))
+            let pets = fake.client().collection("app", "pets")
+            let _ = pets.find(bson.doc(), mongo.FindOptions { limit, batch_size: batch })?.all<bson.Document>()?
+            let all = fake.sent()
+            assert all[all.len() - 1].command.get<i64>("batchSize")? == sent
+        }
+    }
+}
+
 test "a second try that did nothing leaves the first failure standing" {
     provide { std.sys.Host } {
         // MongoDB 4.2 sends no labels. Newer servers say that the second try wrote nothing.

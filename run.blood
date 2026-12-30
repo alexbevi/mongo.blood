@@ -18,6 +18,8 @@ priv struct Call {
     priv need: internal.topology.Need,
     /// May run twice if the first try fails in a way that makes a second one safe.
     priv retry: bool = false,
+    /// Causally follows the session's last operation. Implied for reads and writes.
+    priv follows: bool = false,
     /// The one server that can do it, for cursors.
     priv to: Option<Address> = .None,
     priv deadline: u64,

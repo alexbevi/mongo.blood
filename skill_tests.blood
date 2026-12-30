@@ -1,0 +1,287 @@
+/// The code in skills/mongo-blood, word for word: api_docs.py compares them.
+namespace mongo.skill
+
+@derive(Eq, bson.Model)
+struct User {
+    @bson.Model(rename: "_id")
+    id: str,
+    name: str,
+    visits: i64 = 0,
+    @bson.Model(skip_none)
+    email: Option<str>,
+}
+
+/// Counts a visit, and adds the user on the first one.
+fn visit(users: mongo.Collection, id: str, name: str) -> Option<User> needs { mongo.Io } fails { mongo.Error } {
+    let change = bson.doc().with(r"$set", bson.doc().with("name", name)).with(r"$inc", bson.doc().with("visits", 1i64))
+    let options = mongo.FindAndModifyOptions { upsert: true, return_new: true }
+    users.find_one_and_update(bson.doc().with("_id", id), change, options)?
+}
+
+@derive(std.Json)
+struct Search { name: str }
+
+fn search(users: mongo.Collection, body: str) -> Vec<User> needs { mongo.Io } fails { mongo.Error, std.json.Bad } {
+    let wanted: Search = std.json.decode(body)?
+    users.find(bson.doc().with("name", wanted.name), mongo.FindOptions { limit: 50 })?.all<User>()?
+}
+
+/// Adds the points of a game once, however often it is called.
+fn add_points(users: mongo.Collection, id: str, game: str, points: i64) needs { mongo.Io } fails { mongo.Error } {
+    let not_yet = bson.doc().with("_id", id).with("games", bson.doc().with(r"$ne", game))
+    let change = bson.doc().with(r"$inc", bson.doc().with("points", points)).with(r"$push", bson.doc().with("games", game))
+    let tries: u64 = 0
+    loop {
+        match (try users.update_one(not_yet, change)) {
+            .Ok(_) => break,
+            // The filter leaves out who has the game already, so another try does no harm.
+            .Err(e) if e.is_outcome_unknown() && tries < 3 => tries += 1,
+            .Err(e) => fail e,
+        }
+    }
+}
+
+fn give(s: mongo.Session, from: str, to: str, points: i64) needs { mongo.Io } fails { mongo.Error } {
+    let users = s.collection("app", "users")
+    let enough = bson.doc().with("_id", from).with("points", bson.doc().with(r"$gte", points))
+    let taken = users.update_one(enough, bson.doc().with(r"$inc", bson.doc().with("points", -points)))?
+    if taken.matched == 0 { fail .Argument("not enough points") }
+    let given = users.update_one(bson.doc().with("_id", to), bson.doc().with(r"$inc", bson.doc().with("points", points)))?
+    if given.matched == 0 { fail .Argument("no such user") }
+}
+
+fn transfer(client: mongo.Client, from: str, to: str, points: i64) needs { mongo.Io } fails { mongo.Error } {
+    let session = client.start_session()?
+    defer session.close()
+    session.with_transaction { s => try give(s, from, to, points) }?
+}
+
+test "a visit is counted, and the user comes back" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let ada = bson.doc().with("_id", "ada").with("name", "Ada").with("visits", 1i64)
+        fake.reply("findAndModify", .Document(bson.doc().with("value", ada)))
+        assert visit(fake.client().collection("app", "users"), "ada", "Ada")? is .Some(user) && user.visits == 1
+        let sent = fake.sent()[0].command.clone()
+        assert sent.get<bson.Document>("update")?.contains(r"$inc") && sent.get<bool>("upsert")?
+    }
+}
+
+test "adding points survives a lost connection" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        // The driver tries once more by itself, so it takes two to reach the code under test.
+        fake.reply("update", .Disconnect)
+        fake.reply("update", .Disconnect)
+        fake.reply("update", .Document(bson.doc().with("n", 0i32).with("nModified", 0i32)))
+        add_points(fake.client().collection("app", "users"), "ada", "game-1", 5)?
+        assert fake.sent().len() == 3
+    }
+}
+
+/// Run this once when the program starts.
+fn prepare(db: mongo.Database) needs { mongo.Io } fails { mongo.Error } {
+    let _ = db.collection("users").create_index(bson.doc().with("email", 1i32), mongo.IndexOptions {
+        unique: true
+        partial_filter: bson.doc().with("email", bson.doc().with(r"$exists", true))
+    })?
+    // The server deletes a login an hour after the date in `at`.
+    let _ = db.collection("logins").create_index(bson.doc().with("at", 1i32), mongo.IndexOptions { expire_after_seconds: .Some(3600) })?
+}
+
+/// The page after `last`, which is the id at the end of the page before, or "" for the first.
+fn page(users: mongo.Collection, last: str) -> Vec<User> needs { mongo.Io } fails { mongo.Error } {
+    let after = bson.doc().with("_id", bson.doc().with(r"$gt", last))
+    users.find(after, mongo.FindOptions { sort: bson.doc().with("_id", 1i32), limit: 20 })?.all<User>()?
+}
+
+/// Takes the oldest job that nobody has. Two workers never get the same one.
+fn claim(jobs: mongo.Collection, worker: str) -> Option<bson.Document> needs { mongo.Io } fails { mongo.Error } {
+    let free = bson.doc().with("worker", bson.Value.Null)
+    let mine = bson.doc().with(r"$set", bson.doc().with("worker", worker))
+    jobs.find_one_and_update(free, mine, mongo.FindAndModifyOptions { sort: bson.doc().with("_id", 1i32), return_new: true })?
+}
+
+@derive(Eq, bson.Model)
+struct Total {
+    @bson.Model(rename: "_id")
+    city: str,
+    users: i64,
+}
+
+fn by_city(users: mongo.Collection) -> Vec<Total> needs { mongo.Io } fails { mongo.Error } {
+    let group = bson.doc().with("_id", r"$city").with("users", bson.doc().with(r"$sum", 1i64))
+    let stages: Vec<bson.Document> = [
+        bson.doc().with(r"$match", bson.doc().with("city", bson.doc().with(r"$type", "string"))),
+        bson.doc().with(r"$group", group),
+        bson.doc().with(r"$sort", bson.doc().with("users", -1i32)),
+    ]
+    users.aggregate(stages)?.all<Total>()?
+}
+
+/// Adds or changes many at once. Fails with `Error.Write` if any didn't work, and `result` counts those that did.
+fn save_names(users: mongo.Collection, names: Vec<(str, str)>) -> u64 needs { mongo.Io } fails { mongo.Error } {
+    let writes: Vec<mongo.Write> = []
+    for (id, name) in names {
+        let change = bson.doc().with(r"$set", bson.doc().with("name", name))
+        writes.push(.UpdateOne { filter: bson.doc().with("_id", id), update: change, upsert: true })
+    }
+    let done = users.bulk_write(writes, mongo.BulkOptions { ordered: false })?
+    done.modified + done.upserted.len()
+}
+
+/// Passes on every new user, and remembers where it was, so that a restart misses nothing.
+fn follow(db: mongo.Database, handle: |bson.Document| -> ()) needs { mongo.Io } fails { mongo.Error, bson.Error } {
+    let places = db.collection("places")
+    let me = bson.doc().with("_id", "follow-users")
+    let place: Option<bson.Document> = places.find_one(me)?
+    let after: Option<bson.Document> = if place is .Some(p) { .Some(p.get<bson.Document>("token")?) } else { .None }
+    let users = db.collection("users")
+    let stream = users.watch([bson.doc().with(r"$match", bson.doc().with("operationType", "insert"))], mongo.WatchOptions { resume_after: after })?
+    defer stream.close()
+    loop {
+        // `.None` only means that nothing happened for ten seconds.
+        let .Some(event) = stream.next<bson.Document>(10_000)? else { continue }
+        handle(event.get<bson.Document>("fullDocument")?)
+        // After the event is handled. Before it, a crash would lose the event.
+        let _ = places.update_one(me, bson.doc().with(r"$set", bson.doc().with("token", stream.resume_token())), mongo.UpdateOptions { upsert: true })?
+    }
+}
+
+priv fn failure_of<T>(r: Result<T, mongo.Error>) -> mongo.Error { if r is .Err(e) { e.clone() } else { mongo.Error.Closed("it succeeded") } }
+
+test "what the skill says about mistakes is true" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let users = fake.client().collection("app", "users")
+        // JSON from a user can hold an operator. A typed field can't.
+        let body = r#"{"name":{"$ne":null}}"#
+        assert bson.Document.from_json(body)?.get<bson.Document>("name")?.contains(r"$ne")
+        let found: Option<Vec<User>> = try search(users, body)
+        assert found is .None
+        assert fake.sent().is_empty()
+        // An update needs operators, and the driver says so before it sends anything.
+        assert (try users.update_one(bson.doc(), bson.doc().with("name", "Ada"))) is .Err(.Argument(_))
+        assert fake.sent().is_empty()
+        // `$` with the name of a variable puts the variable in.
+        let inc = "x"
+        assert bson.doc().with("$inc", 1i32).contains("x") && bson.doc().with(r"$inc", 1i32).contains("$$inc")
+        // An empty Option becomes null, unless a struct's field has skip_none.
+        assert bson.doc().with("email", Option<str>.None).get_view("email") is .Some(.Null)
+        assert !bson.to_document(User { id: "ada", name: "Ada", email: .None })?.contains("email")
+        // A field that is missing, and has no default.
+        fake.reply("find", .Documents([bson.doc().with("_id", "ada")]))
+        assert failure_of(try users.find_one<User>(bson.doc())) is .Bson(_)
+        // The fake knows nothing that it wasn't told.
+        let unknown = failure_of(try users.find_one<User>(bson.doc()))
+        assert "$unknown".contains("has no reply for `find`")
+    }
+}
+
+test "a transfer runs again after a conflict, and says why it was refused" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let one = bson.doc().with("n", 1i32).with("nModified", 1i32)
+        fake.reply("update", .Error { code: 112, message: "write conflict" })
+        fake.reply("update", .Document(one.clone()))
+        fake.reply("update", .Document(one))
+        transfer(fake.client(), "ada", "bo", 5)?
+        let names = [s.name() for s in fake.sent()]
+        assert names == ["update", "abortTransaction", "update", "update", "commitTransaction"]
+        fake.reply("update", .Document(bson.doc().with("n", 0i32).with("nModified", 0i32)))
+        assert (try transfer(fake.client(), "ada", "bo", 500)) is .Err(.Argument("not enough points"))
+    }
+}
+
+test "the recipes send what they should" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let db = fake.client().database("app")
+        fake.reply("createIndexes", .Document(bson.doc()))
+        fake.reply("createIndexes", .Document(bson.doc()))
+        prepare(db)?
+        fake.reply("find", .Documents([bson.doc().with("_id", "bo").with("name", "Bo")]))
+        assert page(db.collection("users"), "ada")? == [User { id: "bo", name: "Bo", email: .None }]
+        fake.reply("findAndModify", .Document(bson.doc().with("value", bson.Value.Null)))
+        assert claim(db.collection("jobs"), "worker-1")? is .None
+        fake.reply("aggregate", .Documents([bson.doc().with("_id", "Oslo").with("users", 2i64)]))
+        assert by_city(db.collection("users"))? == [Total { city: "Oslo", users: 2 }]
+        fake.reply("update", .Document(bson.doc().with("n", 2i32).with("nModified", 1i32).with("upserted", bson.array([bson.doc().with("index", 1i32).with("_id", "bo")]))))
+        assert save_names(db.collection("users"), [("ada", "Ada"), ("bo", "Bo")])? == 2
+    }
+}
+
+test "following saves its place after each event" {
+    provide { std.sys.Host } {
+        let fake = mongo.Fake.new()?
+        defer fake.close()
+        let token = bson.doc().with("_data", "1")
+        fake.reply("find", .Documents([]))
+        fake.reply("aggregate", .Documents([bson.doc().with("_id", token).with("fullDocument", bson.doc().with("name", "Ada"))]))
+        fake.reply("update", .Document(bson.doc().with("n", 1i32).with("nModified", 1i32)))
+        fake.reply("getMore", .Error { code: 13, message: "the end of the test" })
+        let seen = 0u64
+        let ended: Option<()> = try follow(fake.client().database("app"), { user => seen += user.len() })
+        assert ended is .None
+        assert seen == 1
+        let saved = fake.sent()[2].command.get<Vec<bson.Document>>("updates")?[0].get<bson.Document>("u")?
+        assert saved.get<bson.Document>(r"$set")?.get<bson.Document>("token")? == token
+    }
+}
+
+/// Runs the recipes on a server, and says how it went.
+priv fn skill_tour(url: str) -> str needs { mongo.Io } fails { mongo.Error, std.json.Bad } {
+    let client = mongo.Client.connect(url)?
+    defer client.close()
+    let db = client.database("blood_mongo_skill")
+    db.drop()?
+    prepare(db)?
+    prepare(db)?
+    let users = db.collection("users")
+    if !(visit(users, "ada", "Ada")? is .Some(first) && first.visits == 1) { return "not added" }
+    if !(visit(users, "ada", "Ada")? is .Some(second) && second.visits == 2) { return "not counted" }
+    add_points(users, "ada", "game-1", 5)?
+    add_points(users, "ada", "game-1", 5)?
+    if users.count_documents(bson.doc().with("points", 5i64))? != 1 { return "points added twice" }
+    if save_names(users, [("ada", "Ada L."), ("bo", "Bo")])? != 2 { return "names not saved" }
+    if search(users, r#"{"name":"Bo"}"#)?.len() != 1 { return "not found" }
+    if [u.id.clone() for u in page(users, "")?] != ["ada", "bo"] || page(users, "bo")?.len() != 0 { return "wrong page" }
+    users.update_many(bson.doc(), bson.doc().with(r"$set", bson.doc().with("city", "Oslo")))?
+    if by_city(users)? != [Total { city: "Oslo", users: 2 }] { return "wrong total" }
+    let jobs = db.collection("jobs")
+    jobs.insert_one(bson.doc().with("_id", 1i32))?
+    if !(claim(jobs, "one")? is .Some(_)) || claim(jobs, "two")? is .Some(_) { return "wrong claim" }
+    if client.database("admin").run_command(bson.doc().with("hello", 1i32))?.contains("setName") {
+        if follow_one(db)? != 1 { return "a new user wasn't followed" }
+    }
+    db.drop()?
+    "fine"
+}
+
+/// How many users [[follow]] passes on that came while it wasn't running. Dropping the collection makes it end.
+priv fn follow_one(db: mongo.Database) -> u64 needs { mongo.Io } fails { mongo.Error } {
+    let users = db.collection("users")
+    let stream = users.watch([])?
+    let start = stream.resume_token()
+    stream.close()
+    users.insert_one(User { id: "cy", name: "Cy", email: .None })?
+    db.collection("places").insert_one(bson.doc().with("_id", "follow-users").with("token", start))?
+    users.drop()?
+    let seen: u64 = 0
+    let ended: Option<()> = try follow(db, { user => seen += if user.contains("name") { 1 } else { 0 } })
+    if ended is .Some(_) { fail .Protocol("the stream didn't end with its collection") }
+    seen
+}
+
+test "live: the recipes of the skill" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("MONGO_TEST_URL")
+        let said = if url is .Some(u) { skill_tour(u)? } else { "fine" }
+        assert said == "fine"
+    }
+}
