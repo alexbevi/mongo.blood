@@ -147,7 +147,7 @@ test "live: docs examples" {
 }
 
 test "the replies in the testing guide fit their methods" {
-    provide { std.sys.Host, tls.Unaudited } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let c = fake.client().collection("shop", "books")

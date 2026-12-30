@@ -25,7 +25,7 @@ Package {
         Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.4" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.4" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.3.0" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -68,7 +68,7 @@ pub fn main() fails { std.sys.IoError, mongo.Error } {
 }
 ```
 
-- `main` picks the TLS layer: `tls.Unaudited` is Blood's own TLS, and `tls.Disabled` refuses TLS for plaintext servers and tests.
+- `main` picks the TLS layer. These examples use `tls.Unaudited`, Blood's own TLS. `tls.Disabled` refuses TLS, for plaintext servers and tests. Blood also has `tls.awslc`, an early layer over AWS-LC. It is native code, so its `Dep` needs `allow_ffi: true`. Provide `tls.awslc.Sys` and `tls.awslc.Live`. The driver's TLS test passes with it, but CI doesn't run that.
 - Create one client at startup and share it between tasks. It has a connection pool. Never connect per request.
 - The connection string contains a password. Read it from the environment, and never print it or commit it.
 - Set a time limit with `?timeoutMS=5000` in the connection string. Without one, queries have no time limit.

@@ -54,6 +54,7 @@ priv fn tls_error(address: Address, e: tls.Error) -> Error {
         .Io { fault } => io_error(address, fault),
         .Truncated { .. } => network(address, "the server closed the connection"),
         .Cert { fault, .. } => .Tls { address: "$address", reason: certificate_fault(fault) },
+        .Disabled => .Tls { address: "$address", reason: "the app provides a TLS layer that refuses TLS, such as tls.Disabled" },
         other => .Tls { address: "$address", reason: std.text.show(other) },
     }
 }

@@ -16,7 +16,7 @@ namespace mongo
 
 /// Everything a call to a server may use. Write `needs { mongo.Io }` on functions that make calls.
 ///
-/// `std.sys.Host` provides all of it.
+/// `std.sys.Host` provides all of it except `tls.Tls`. Add a layer such as `tls.Unaudited`.
 pub bundle Io = {
     std.sys.Net,
     std.sys.Dns,
@@ -29,4 +29,4 @@ pub bundle Io = {
 }
 
 /// This package's version, as servers see it in their logs.
-priv const VERSION: str = "0.2.4"
+priv const VERSION: str = "0.3.0"

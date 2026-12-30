@@ -223,8 +223,21 @@ priv fn ask_frozen(config: Config) -> str needs { std.sys.Net, std.sys.Dns, std.
 }
 
 test "a server that froze is noticed even without a time limit" {
-    provide { std.sys.Host, tls.Unaudited } {
+    provide { std.sys.Host, tls.Disabled } {
         let said = ask_frozen(Config { heartbeat_ms: 500, connect_timeout_ms: 300, ..plain_config() })?
         assert said.starts_with("true false 127.0.0.1:") && said.ends_with(": the server stopped answering")
+    }
+}
+
+test "asking for TLS from an app that provides tls.Disabled fails with a clear reason" {
+    provide { std.sys.Host, tls.Disabled } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let refused = match move (try Client.connect("mongodb://127.0.0.1:$port/?tls=true")) {
+            .Ok(client) => { client.close(); false },
+            .Err(e) => e is .Tls { reason, .. } && reason.contains("tls.Disabled"),
+        }
+        assert refused
     }
 }
