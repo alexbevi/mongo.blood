@@ -9,5 +9,6 @@ Package {
             source: .Path { path: "../mongo" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
 }

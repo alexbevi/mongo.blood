@@ -26,7 +26,7 @@ priv fn srv_case(name: str, case: std.json.Value) -> str needs { Io } {
 priv fn text_in(v: std.json.Value, key: str) -> str from {} { if v.get_view(key) is .Some(found) { found.as_str() ?? "" } else { "" } }
 
 test "official SRV tests (set MONGODB_SPECS and MONGO_TEST_DNS to run)" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let (root, dns_on) = (std.sys.Env.var("MONGODB_SPECS"), std.sys.Env.var("MONGO_TEST_DNS"))
         let failures: Vec<str> = []
         let (cases, unsupported): (u64, u64) = (0, 0)

@@ -84,7 +84,7 @@ fn charge(payments: mongo.Collection, order: str) -> str needs { mongo.Io } {
 }
 
 test "a duplicate key reply is reported as already there" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let books = fake.client().collection("blood_mongo_shop", "books")
@@ -96,7 +96,7 @@ test "a duplicate key reply is reported as already there" {
 }
 
 test "two lost replies leave the payment outcome unclear" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let payments = fake.client().collection("blood_mongo_shop", "payments")
@@ -139,7 +139,7 @@ priv fn docs_tour(url: str) -> str needs { mongo.Io, std.tasks.Tasks } fails { m
 }
 
 test "live: docs examples" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.PoolTasks } {
         let url = std.sys.Env.var("MONGO_TEST_URL")
         let said = if url is .Some(u) { docs_tour(u)? } else { "fine" }
         assert said == "fine"
@@ -147,7 +147,7 @@ test "live: docs examples" {
 }
 
 test "the replies in the testing guide fit their methods" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let c = fake.client().collection("shop", "books")

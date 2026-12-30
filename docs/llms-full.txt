@@ -10,7 +10,7 @@ Source: https://mongo.bloodpkgs.org/
 
 This example connects to a local MongoDB server, inserts a document and reads it back with [bson](https://bson.bloodpkgs.org/).
 
-> **Not for production yet.** The driver uses Blood 0.0.26 for TLS and cryptography. Neither has been audited.
+> **Not for production yet.** The driver uses Blood 0.0.28 for TLS and cryptography. Neither has been audited.
 
 Tests cover MongoDB 7.0 standalone servers and replica sets. Atlas, sharded clusters and other versions remain [unverified](https://mongo.bloodpkgs.org/security-and-limits.html).
 
@@ -39,10 +39,10 @@ Package {
             source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.3" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     grants: [
-        Grant { via: ["mongo", "tls"], caps: [.Fs] }
-        Grant { via: ["mongo", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["mongo", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
 }
 ```
@@ -55,7 +55,7 @@ Save this as `main.blood`. Each run inserts a document into `app.people`.
 namespace app
 
 pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let client = mongo.Client.connect("mongodb://localhost:27017")?
         defer client.close()
         let people = client.collection("app", "people")
@@ -65,6 +65,8 @@ pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error } {
     }
 }
 ```
+
+`main` picks the TLS layer: `tls.Unaudited` is Blood's own TLS, and `tls.Disabled` refuses TLS for plaintext servers and tests.
 
 Run `blood run`. On an empty database it prints `Ada was born in 1815`.
 
@@ -451,7 +453,7 @@ Use `mongo.Fake` to test how your code responds to a server error. Here the seco
 
 ```rust
 test "a duplicate key reply is reported as already there" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let books = fake.client().collection("shop", "books")
@@ -463,7 +465,7 @@ test "a duplicate key reply is reported as already there" {
 }
 ```
 
-The fake provides a `Client` that runs the driver’s cursor, retry, transaction and change stream code without a network connection.
+The fake provides a `Client` that runs the driver’s cursor, retry, transaction and change stream code without a network connection. It never uses TLS, so `tls.Disabled` is enough.
 
 > The fake records commands but never stores documents or evaluates filters. Test filter behavior and index constraints against [a real server](https://github.com/infinitytmbots/mongo.blood#testing).
 >
@@ -494,7 +496,7 @@ Script two lost replies to exercise the [`charge` example](https://mongo.bloodpk
 
 ```rust
 test "two lost replies leave the payment outcome unclear" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let fake = mongo.Fake.new()?
         defer fake.close()
         let payments = fake.client().collection("shop", "payments")
@@ -527,7 +529,7 @@ Tests cover MongoDB 7.0 on standalone servers and replica sets. The wire version
 
 `mongodb://` uses plain text by default. Set `tls=true` to enable TLS. `mongodb+srv://` enables it by default. The driver checks the certificate and host name and never falls back to plain text. Invalid values for `tls`, `ssl` or `tlsCAFile` fail the connection.
 
-Blood 0.0.26 supports TLS 1.3 only. The runtime's TLS and cryptography are unaudited. Use a test deployment.
+Blood 0.0.28 supports TLS 1.3 only. The runtime's TLS and cryptography are unaudited. Use a test deployment.
 
 Set `authMechanism=SCRAM-SHA-256` to require that mechanism. Otherwise negotiation can select SCRAM-SHA-1. Empty, repeated or invalid mechanism settings fail. SCRAM-SHA-256 passwords must be printable ASCII because the driver lacks Unicode SASLprep.
 
@@ -1749,6 +1751,7 @@ pub bundle Io = {
     std.sys.Random,
     std.sys.TlsRoots,
     std.sys.Fs,
+    tls.Tls,
 }
 ```
 

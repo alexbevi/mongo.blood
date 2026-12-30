@@ -1,7 +1,7 @@
 namespace bench
 
 pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error, std.Malformed, std.Overflow } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let args = std.os.args()
         let client = mongo.Client.connect(args[0])?
         defer client.close()

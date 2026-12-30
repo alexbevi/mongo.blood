@@ -25,6 +25,7 @@ pub bundle Io = {
     std.sys.Random,
     std.sys.TlsRoots,
     std.sys.Fs,
+    tls.Tls,
 }
 
 /// This package's version, as servers see it in their logs.

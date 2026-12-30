@@ -22,6 +22,7 @@ pub bundle Io = {
     std.sys.Random,
     std.sys.TlsRoots,
     std.sys.Fs,
+    tls.Tls,
 }
 ```
 
