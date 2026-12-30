@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Writes docs/reference from the `///` comments of every public item, and the two files for AI
-tools: docs/llms.txt lists the pages, and docs/llms-full.txt has all of them in one.
+"""Writes docs/reference from the `///` comments of every public item, and the files for AI tools:
+docs/llms.txt lists the pages, docs/llms-full.txt has all of them in one, and the skill in
+skills/mongo-blood gets its signatures and types.
 
 Run it from the package root after changing a public item or its comment. With --check it changes
-nothing, and fails if the reference is out of date or a guide has code that no test runs.
+nothing, and fails if one of them is out of date, or if a guide or the skill has code that no test
+runs.
 """
 import re
 import sys
@@ -11,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs" / "reference"
+SKILL = ROOT / "skills" / "mongo-blood"
 PACKAGE = re.search(r'name: "([^"]+)"', (ROOT / "package.blood").read_text())[1]
 KINDS = "fn|linear struct|struct|enum|trait|bundle|const|service|layer|type"
 
@@ -150,7 +153,8 @@ def for_agents(pages):
         order = (name.startswith("reference/"), int(field("nav_order")) if name != "reference/index.md" else 0)
         found.append((order, field("title"), f"{site}/{page}", field("description"), re.sub(r"\n{3,}", "\n\n", body).strip()))
     found.sort(key=lambda f: f[0])
-    intro = f"# {setting('title')}\n\n> {setting('description')}\n"
+    skill = f"{setting('repository_url')}/tree/main/{SKILL.relative_to(ROOT)}"
+    intro = f"# {setting('title')}\n\n> {setting('description')}\n\nThe skill for agents that write code with it: {skill}\n"
     links = lambda ref: "\n".join(f"- [{t}]({u}): {d}" for o, t, u, d, _ in found if o[0] == ref)
     short = f"{intro}\nEverything in one file: {site}/llms-full.txt\n\n## Guides\n\n{links(False)}\n\n## Reference\n\n{links(True)}\n"
     full = intro + "".join(f"\n---\n\nSource: {u}\n\n{b}\n" for _, _, u, _, b in found if not u.endswith("/reference/"))
@@ -181,6 +185,60 @@ def render():
     return out
 
 
+def brief(name, code):
+    """A signature on one line. `!` stands for the usual `needs` and `fails`."""
+    owner = name.split(".")[0]
+    text = re.sub(r"\s+", " ", code).replace("pub fn ", "")
+    text = re.sub(rf"^{owner}(\.\w+(?:<[^(]*>)?)\((?:mut |move )?\w: {owner}(?:, )?", r"\1(", text)
+    text = re.sub(r" from \{[^}]*\}", "", text).replace(" needs { Io } fails { Error }", " !")
+    return re.sub(r"(\w+) = \1 \{\}", r"\1 = {}", text)
+
+
+def for_skill(pages):
+    """SKILL.md with current signatures, and references/types.md."""
+    types = ["Client", "Database", "Collection", "Cursor", "Session", "ChangeStream", "Error", "Config", "Fake", "SentCommand"]
+    found = {name: (kind, code) for items in pages.values() for kind, name, code, _ in items}
+    lines = []
+    types += sorted({name.split(".")[0] for name, (kind, _) in found.items() if kind == "fn"} - set(types))
+    for owner in types:
+        lines.append(f"mongo.{owner}")
+        lines += [f"  {brief(name, code)}" for name, (kind, code) in found.items() if kind == "fn" and name.startswith(f"{owner}.")]
+    text = (SKILL / "SKILL.md").read_text()
+    start, end = "<!-- signatures:start -->\n", "<!-- signatures:end -->"
+    before, after = text.split(start)[0], text.split(end)[1]
+    block = "```text\n" + "\n".join(lines) + "\n```\n"
+    shown = [code for name, (kind, code) in sorted(found.items()) if kind in ("struct", "enum") and "// private fields" not in code]
+    note = "<!-- Written by .github/scripts/api_docs.py. Change the code instead. -->"
+    options = f"# Types of {PACKAGE}\n\n{note}\n\nOptions, settings, results and errors, with their defaults. In options, zeros and empty documents mean \"not set\".\n\n```blood\n" + "\n\n".join(shown) + "\n```\n"
+    return {"SKILL.md": before + start + block + end + after, "references/types.md": options}
+
+
+def skill_problems(pages):
+    """Yields unknown names, broken links and untested code in the skill."""
+    names = {item[1] for items in pages.values() for item in items}
+    readme = re.findall(r"```rust\n(.*?)```", (ROOT / "README.md").read_text(), re.S)
+    tests = (ROOT / "skill_tests.blood").read_text()
+    program = []
+    for path in sorted(SKILL.rglob("*.md")):
+        text, here = path.read_text(), path.relative_to(ROOT)
+        for code in re.findall(r"```rust\n(.*?)```", text, re.S):
+            if code.startswith("Package {"):
+                if code not in readme:
+                    yield f"{here}: package.blood isn't the one in README.md"
+            elif code.startswith("namespace app"):
+                program.append(code) # `integration.sh app` builds and runs it.
+            else:
+                yield from (f"{here}: no test has {part.splitlines()[0]}" for part in re.split(r"\n\n(?=\S)", code.strip()) if part not in tests)
+        for name in re.findall(rf"\b{PACKAGE}\.([A-Z]\w*(?:\.[a-z_]\w*)?)", text):
+            if name not in names:
+                yield f"{here}: there is no {PACKAGE}.{name}"
+        for link in re.findall(r"\]\((?!https?:|#)([^)#]+)", text):
+            if not (path.parent / link).exists():
+                yield f"{here}: {link} leads nowhere"
+    if len(program) != 1:
+        yield "skills: there must be one program, which starts with `namespace app`"
+
+
 def untested():
     """Functions and types shown in a guide that aren't in a test file word for word."""
     tests = "\n".join(p.read_text() for p in ROOT.glob("[!.]*_tests.blood")).replace("blood_mongo_shop", "shop")
@@ -196,9 +254,16 @@ def main():
     if "--check" in sys.argv:
         have = {p.name: p.read_text() for p in OUT.glob("*.md")}
         extra = for_agents(want)
+        items = collect()
+        skill = for_skill(items)
         problems = [f"docs/reference/{n} is out of date: run .github/scripts/api_docs.py" for n in sorted(want.keys() | have.keys()) if want.get(n) != have.get(n)]
         problems += [f"docs/{n} is out of date: run .github/scripts/api_docs.py" for n in extra if not (ROOT / "docs" / n).exists() or (ROOT / "docs" / n).read_text() != extra[n]]
         problems += [f"no test has this code from docs/{line}" for line in untested()]
+        problems += [f"skills/mongo-blood/{n} is out of date: run .github/scripts/api_docs.py" for n in skill if not (SKILL / n).exists() or (SKILL / n).read_text() != skill[n]]
+        problems += skill_problems(items)
+        version = lambda file: re.search(r'^\s*version: "?([\d.]+)', (ROOT / file).read_text(), re.M)[1]
+        if version("docs/_config.yml") != version("package.blood"):
+            problems.append("docs/_config.yml has another version than package.blood")
         full = extra["llms-full.txt"]
         if full.count("```") % 2:
             problems.append("llms-full.txt has an unclosed code block")
@@ -216,6 +281,9 @@ def main():
         (OUT / name).write_text(text)
     for name, text in for_agents(want).items():
         (ROOT / "docs" / name).write_text(text)
+    (SKILL / "references").mkdir(exist_ok=True)
+    for name, text in for_skill(collect()).items():
+        (SKILL / name).write_text(text)
     print(f"wrote {len(want)} pages")
     return 0
 

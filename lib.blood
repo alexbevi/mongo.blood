@@ -1,4 +1,4 @@
-/// A MongoDB client.
+/// A MongoDB driver.
 ///
 /// Blood is pre-alpha, and its cryptography and TLS are unaudited, so this package isn't for
 /// production yet.
@@ -28,4 +28,4 @@ pub bundle Io = {
 }
 
 /// This package's version, as servers see it in their logs.
-priv const VERSION: str = "0.2.3"
+priv const VERSION: str = "0.2.4"

@@ -12,31 +12,17 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.mongo && format('MongoDB {0}', matrix.mongo) || 'Linux' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux
-            run: |
-              python3 .github/scripts/api_docs.py --check
-              blood check
-              blood lint *.blood internal/*.blood
-              test -d "$MONGODB_SPECS/source/uri-options/tests"
-              blood test --show-output
-              blood test --asan conn_tests.blood wire_tests.blood dns_tests.blood scram_tests.blood command_tests.blood uri_tests.blood topology_tests.blood
-              MONGO_TEST_DNS=1 blood test --timeout 100 -k 'official SRV' --show-output
-          - name: Replica set, faults and compression
-            run: |
-              bash .github/scripts/integration.sh replica
-          - name: Failover, TLS and SCRAM
-            run: |
-              bash .github/scripts/integration.sh failover
-              bash .github/scripts/integration.sh tls
+        # Supported versions: https://www.mongodb.com/legal/support-policy/lifecycles
+        mongo: ['', '7.0', '8.0', '8.3', '9.0']
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       BLOOD_NO_VERDICT_CACHE: '1'
+      MONGO_VERSION: ${{ matrix.mongo }}
       MONGODB_SPECS: ${{ github.workspace }}/.mongodb-specs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,4 +42,28 @@ jobs:
           path: .mongodb-specs
           persist-credentials: false
       - run: blood pkg lock
-      - run: ${{ matrix.run }}
+      - name: Docs, lint and tests without a server
+        if: ${{ !matrix.mongo }}
+        run: |
+          python3 .github/scripts/api_docs.py --check
+          blood check
+          blood lint *.blood internal/*.blood
+          test -d "$MONGODB_SPECS/source/uri-options/tests"
+          blood test --show-output
+          blood test --asan conn_tests.blood wire_tests.blood dns_tests.blood scram_tests.blood command_tests.blood uri_tests.blood topology_tests.blood
+          MONGO_TEST_DNS=1 blood test --timeout 100 -k 'official SRV' --show-output
+      - name: The program in the skill
+        if: ${{ !matrix.mongo && !cancelled() }}
+        run: bash .github/scripts/integration.sh app
+      - name: Replica set, faults and compression
+        if: matrix.mongo
+        run: bash .github/scripts/integration.sh replica
+      - name: Shared driver tests
+        if: matrix.mongo && !cancelled()
+        run: bash .github/scripts/integration.sh shared
+      - name: Failover
+        if: matrix.mongo && !cancelled()
+        run: bash .github/scripts/integration.sh failover
+      - name: TLS and SCRAM
+        if: matrix.mongo && !cancelled()
+        run: bash .github/scripts/integration.sh tls

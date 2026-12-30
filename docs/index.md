@@ -1,6 +1,6 @@
 ---
 title: Get started
-description: "Install the MongoDB client for the Blood programming language, connect to a server, and insert and find your first document."
+description: "Install the MongoDB driver for the Blood programming language, connect to a server, and insert and find your first document."
 nav_order: 1
 permalink: /
 ---
@@ -12,7 +12,7 @@ This example connects to a local MongoDB server, inserts a document and reads it
 {: .warning }
 > **Not for production yet.** The driver uses Blood 0.0.26 for TLS and cryptography. Neither has been audited.
 
-Tests cover MongoDB 7.0 standalone servers and replica sets. Atlas, sharded clusters and other versions remain [unverified](security-and-limits.html).
+Tests cover MongoDB 7.0, 8.0, 8.3 and 9.0, on standalone servers and replica sets. Atlas and sharded clusters remain [unverified](security-and-limits.html).
 
 ## Benchmarks
 
@@ -38,7 +38,7 @@ Package {
         Dep { name: "bson", source: .Git { url: "https://github.com/infinitytmbots/bson.blood", tag: "v0.1.4" } }
         Dep {
             name: "mongo"
-            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.3" }
+            source: .Git { url: "https://github.com/infinitytmbots/mongo.blood", tag: "v0.2.4" }
             caps: [.Clock, .Fs, .Net, .Random]
         }
     ]
@@ -70,7 +70,7 @@ pub fn main() fails { std.sys.IoError, mongo.Error, bson.Error } {
 
 Run `blood run`. On an empty database it prints `Ada was born in 1815`.
 
-## Using the client in your app
+## Using the driver in your app
 
 Share one [client](connect.html) across tasks. Functions that use it declare `needs { mongo.Io }`. Blood requires you to close clients, cursors, sessions and change streams. Use `defer` where you create each one.
 
