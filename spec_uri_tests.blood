@@ -1,7 +1,7 @@
 /// MongoDB's official connection string tests.
 ///
 /// They have their own license, so they aren't part of this package. They come from the
-/// `specs/upstream` submodule, which `git submodule update --init specs/upstream` fetches.
+/// `specs/upstream` checkout, which `sync_specs.py --ensure` fetches.
 /// Without the fixtures, these tests do nothing.
 namespace mongo.tests
 
@@ -92,7 +92,7 @@ priv fn check_case(mut t: Tally, name: str, case: std.json.Value) {
     }
 }
 
-test "official connection string tests (needs the specs submodule)" {
+test "official connection string tests (needs the specs checkout)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let (t, u) = (Tally {}, Tally {})
         let root = specs_root()
@@ -109,7 +109,7 @@ test "official connection string tests (needs the specs submodule)" {
     }
 }
 
-test "official credential disclosure tests (needs the specs submodule)" {
+test "official credential disclosure tests (needs the specs checkout)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
         let root = specs_root()
@@ -141,7 +141,7 @@ priv fn concern_json(want: std.json.Value) -> bson.Document from {} {
     out
 }
 
-test "official concern and login tests (needs the specs submodule)" {
+test "official concern and login tests (needs the specs checkout)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let (t, a) = (Tally {}, Tally {})
         let root = specs_root()

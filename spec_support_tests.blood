@@ -1,8 +1,8 @@
 /// What every spec runner in this package shares: where the fixtures are, what
 /// `specs/config.json` declares, how results are tallied, and where they are recorded.
 ///
-/// The fixtures live in a git submodule at `specs/upstream`, pinned to the revision
-/// `specs/config.json` records. They are licensed separately from this package.
+/// The fixtures live in a git ignored clone at `specs/upstream`, which
+/// `sync_specs.py --ensure` puts at the revision `specs/config.json` records. They are licensed separately from this package.
 ///
 /// This is test support, never library code: reading `MONGODB_SPECS` needs `.Env`, which
 /// `test_caps` grants and the library's own `caps` deliberately don't, so a module here would
@@ -13,19 +13,19 @@
 /// `spec_srv_tests.blood`, which has to declare `namespace mongo` to reach `resolve_srv`.
 namespace mongo.tests
 
-/// The pinned submodule, relative to the package root.
-priv const SUBMODULE: str = "specs/upstream"
+/// The pinned checkout, relative to the package root.
+priv const PINNED: str = "specs/upstream"
 
 /// The root of a specifications checkout, or `.None` when there isn't one.
 ///
-/// `MONGODB_SPECS` wins, so a checkout of your own overrides the submodule. Otherwise the
-/// submodule is used once it has been fetched with `git submodule update --init specs/upstream`.
+/// `MONGODB_SPECS` wins, so a checkout of your own overrides the pinned one. Otherwise
+/// `specs/upstream` is used once `sync_specs.py --ensure` has fetched it.
 /// Tests that read fixtures do nothing when this is `.None`.
 pub fn specs_root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("MONGODB_SPECS") is .Some(path) { return .Some(path) }
     // An unreadable path counts as an absent one here, and the tests then do nothing.
-    let fetched = std.sys.Fs.exists("${SUBMODULE}/source") catch { std.sys.IoError => false }
-    if fetched { .Some(SUBMODULE) } else { .None }
+    let fetched = std.sys.Fs.exists("${PINNED}/source") catch { std.sys.IoError => false }
+    if fetched { .Some(PINNED) } else { .None }
 }
 
 // The configuration

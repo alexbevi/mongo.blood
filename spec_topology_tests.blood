@@ -1,4 +1,4 @@
-/// MongoDB's official server discovery and server selection tests (needs the specs submodule).
+/// MongoDB's official server discovery and server selection tests (needs the specs checkout).
 namespace mongo.tests
 
 /// `(file name, whole file)` for every JSON file under a folder of the specifications.
@@ -92,7 +92,7 @@ priv fn check_discovery(mut t: Tally, name: str, file: std.json.Value) fails { m
     }
 }
 
-test "official server discovery tests (needs the specs submodule)" {
+test "official server discovery tests (needs the specs checkout)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
         let root = specs_root()
@@ -176,7 +176,7 @@ priv fn picked(topology: mongo.internal.topology.Topology, indexes: Vec<u64>) ->
     out
 }
 
-test "official server selection tests (needs the specs submodule)" {
+test "official server selection tests (needs the specs checkout)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
         let root = specs_root()
