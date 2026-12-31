@@ -198,11 +198,22 @@
     {
       "id": "mongodb-handshake",
       "layer": "Communication",
-      "title": "Handshake metadata propagation",
+      "title": "Handshake metadata",
       "runners": [],
       "path": "mongodb-handshake",
       "status": "not-implemented",
-      "min_passed": 0
+      "min_passed": 0,
+      "reason": "no appendMetadata API, so driver.name and driver.version cannot be extended after the client is built"
+    },
+    {
+      "id": "mongodb-handshake-env",
+      "layer": "Communication",
+      "title": "Handshake environment metadata",
+      "runners": [],
+      "path": "mongodb-handshake",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "client.env would read environment variables from library code, and the library's caps deliberately exclude .Env"
     },
     {
       "id": "compression",
