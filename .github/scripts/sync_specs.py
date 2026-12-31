@@ -118,7 +118,8 @@ def report_churn(config: dict, current: str, target: str) -> None:
         for section, suite, name in stale:
             print(f"  {section}: {suite} / {name}")
 
-    run_suites = {s["path"] for s in config.get("suites", []) if s.get("runner") == "unified" and s.get("path")}
+    # Any suite with a runner executes its fixtures, whether unified or legacy.
+    run_suites = {s["path"] for s in config.get("suites", []) if s.get("runners") and s.get("path")}
     landing = sorted(p for p in added if spec_suite(p) in run_suites)
     if landing:
         print(f"\nNew fixtures in suites we run ({len(landing)}); these will execute after the bump:")
