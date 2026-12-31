@@ -919,7 +919,7 @@ priv struct Score {
     priv failures: Vec<str> = [],
 }
 
-priv fn run_file(runner: mongo.Client, url: str, version: str, config: mongo.internal.specs.Config, suite: str,
+priv fn run_file(runner: mongo.Client, url: str, version: str, config: SpecConfig, suite: str,
     name: str, file: bson.Document, only: str, mut score: Score) needs { mongo.Io, Wire } {
     for case in parts(file, "tests") {
         let title = "${name} / ${text(case, "description")}"
@@ -958,14 +958,14 @@ priv fn run_file(runner: mongo.Client, url: str, version: str, config: mongo.int
 
 /// A deliberate difference that applies to this test, by file name and description. An empty
 /// field in the rule matches anything, which is how one rule covers a whole file or every file.
-priv fn known_difference(rules: Vec<mongo.internal.specs.Rule>, title: str) -> Option<mongo.internal.specs.Rule> {
+priv fn known_difference(rules: Vec<Rule>, title: str) -> Option<Rule> {
     for d in rules { if title.contains(d.file) && title.contains(d.case) { return .Some(d.clone()) } }
     .None
 }
 
 /// Why `specs/config.json` turns this test off, if it does. A disabled test is left out of the
 /// run rather than reported as a failure.
-priv fn disabled_because(rules: Vec<mongo.internal.specs.Rule>, suite: str, title: str) -> Option<str> {
+priv fn disabled_because(rules: Vec<Rule>, suite: str, title: str) -> Option<str> {
     for d in rules {
         if d.suite == suite && title.contains(d.file) && title.contains(d.case) { return .Some(d.reason.clone()) }
     }
@@ -981,7 +981,7 @@ priv fn tally_doc(counts: Map<str, u64>) -> bson.Document {
 
 /// What a suite scored, for `specs/results`. Counts only. The suite's name and layer stay in
 /// `specs/config.json`, so the two never disagree.
-priv fn ledger_of(suite: mongo.internal.specs.Suite, sha: str, version: str, score: Score) -> bson.Document {
+priv fn ledger_of(suite: Suite, sha: str, version: str, score: Score) -> bson.Document {
     bson.doc()
         .with("suite", suite.id.clone())
         .with("runner", "unified")
@@ -998,7 +998,7 @@ priv fn ledger_of(suite: mongo.internal.specs.Suite, sha: str, version: str, sco
 
 /// Runs a folder, prints a summary, and returns the number of failures.
 priv fn run_folder(runner: mongo.Client, url: str, version: str, root: str,
-    config: mongo.internal.specs.Config, suite: mongo.internal.specs.Suite) -> u64
+    config: SpecConfig, suite: Suite) -> u64
     needs { mongo.Io, std.sys.Env } fails { std.sys.IoError, std.Malformed, bson.Error } {
     let only = std.sys.Env.var("MONGO_TEST_ONLY") ?? ""
     let score = Score {}
@@ -1021,7 +1021,7 @@ priv fn run_folder(runner: mongo.Client, url: str, version: str, root: str,
     for key in score.differences.keys_view() { let _ = dbg("different ${score.differences.lookup(key) ?? 0}: ${key}") }
     for key in score.disabled.keys_view() { let _ = dbg("disabled ${score.disabled.lookup(key) ?? 0}: ${key}") }
     let _ = dbg("${suite.id}: ${score.passed} passed, ${score.failures.len()} failed, ${score.elsewhere} not for this server")
-    mongo.internal.specs.write_ledger(suite.id, ledger_of(suite, config.sha, version, score))?
+    write_ledger(suite.id, ledger_of(suite, config.sha, version, score))?
     score.failures.len()
 }
 
@@ -1043,11 +1043,11 @@ priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.E
     defer runner.close()
     require_test_server(runner)?
     let version = text(runner.database("admin").run_command(bson.doc().with("buildInfo", 1i32))?, "version")
-    let config = mongo.internal.specs.config()?
+    let config = spec_config()?
     let failed: u64 = 0
     let ran: u64 = 0
     for suite in config.suites {
-        if !mongo.internal.specs.runs_with(suite, "unified") { continue }
+        if !runs_with(suite, "unified") { continue }
         ran += 1
         failed += run_folder(runner, url, version, root, config, suite)?
     }
@@ -1059,7 +1059,7 @@ priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.E
 /// `MONGO_TEST_ONLY` limits the run to tests whose file name or description contains it.
 test "MongoDB's shared driver tests (set MONGO_TEST_SHARED_URL to run)" {
     provide { std.sys.Host, tls.Unaudited } {
-        let (url, root) = (std.sys.Env.var("MONGO_TEST_SHARED_URL"), mongo.internal.specs.root())
+        let (url, root) = (std.sys.Env.var("MONGO_TEST_SHARED_URL"), specs_root())
         assert url is .None || root is .Some(_)
         let failed = if url is .Some(server) && root is .Some(path) {
             run_shared_tests(server, path) catch {
