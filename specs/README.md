@@ -6,7 +6,7 @@ rules for how this driver treats it.
 
 | Path | What it is |
 |---|---|
-| `upstream/` | A git submodule holding MongoDB's specifications. Never edit it by hand. |
+| `upstream/` | A clone of MongoDB's specifications, git ignored. Never edit it by hand. |
 | `config.json` | The pinned revision, plus the suites we run and what we deliberately skip. |
 | `results/` | Generated test ledgers, written only when asked. Not committed. |
 
@@ -15,14 +15,16 @@ The specifications are licensed separately from this driver. See
 
 ## Getting the fixtures
 
-A fresh clone leaves the submodule empty:
+`upstream/` is not committed. Fetch it at the pinned revision:
 
 ```sh
-git submodule update --init specs/upstream
+python3 .github/scripts/sync_specs.py --ensure
 ```
 
-Tests that read fixtures do nothing when they can't find them, so a missing submodule makes
-`blood test` pass without exercising any specification. `MONGODB_SPECS` still overrides the
+That clones the specifications on a first run and moves an existing checkout afterwards, so
+it is safe to repeat and is what CI runs. Tests that read fixtures do nothing when they can't
+find them, so a missing checkout makes `blood test` pass without exercising any
+specification. `MONGODB_SPECS` still overrides the
 location if you want to point at a checkout of your own.
 
 ## Turning tests off
@@ -104,8 +106,9 @@ is correct, and it attempts a quarter of the specification.
 
 ## Which revision is pinned
 
-`config.json` is the source of truth. CI checks out its `specifications.sha`, and
-`.github/scripts/sync_specs.py --check` fails if the submodule has drifted away from it.
+`config.json` is the only record of it. Nothing else in the repository names a revision, so
+there is no second copy to drift. `.github/scripts/sync_specs.py --check` fails if
+`specs/upstream` sits somewhere else or has been edited by hand.
 
 ## Moving to a newer revision
 
@@ -121,7 +124,7 @@ running. When the report looks right, adopt it:
 
 ```sh
 python3 .github/scripts/sync_specs.py
-git add specs/config.json specs/upstream && git commit
+git add specs/config.json && git commit
 ```
 
 `--sha <rev>` pins one revision instead of the branch tip, which is also how you go back if a

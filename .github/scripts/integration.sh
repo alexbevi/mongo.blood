@@ -13,7 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The fixtures come from the pinned submodule unless MONGODB_SPECS overrides it.
+# The fixtures come from the pinned checkout unless MONGODB_SPECS overrides it.
 specs_root() {
     echo "${MONGODB_SPECS:-specs/upstream}"
 }

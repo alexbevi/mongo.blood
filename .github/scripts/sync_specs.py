@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Keep the MongoDB specifications submodule and its recorded revision in step.
+"""Keep the MongoDB specifications checkout and its recorded revision in step.
 
-``specs/config.json`` is the source of truth for the pinned revision. The git submodule
-gitlink records the same SHA, and ``--check`` fails when the two disagree, so CI pins what
-the config declares rather than trusting the gitlink alone.
+``specs/config.json`` is the only record of the pinned revision. ``specs/upstream`` is an
+ordinary clone that this script manages and git ignores, so there is no second copy of the
+SHA to drift from the first.
 
+    sync_specs.py --ensure        clone or move specs/upstream to the recorded revision
     sync_specs.py                 move to the tip of the configured branch and record it
     sync_specs.py --sha <rev>     pin to one revision instead
     sync_specs.py --dry-run       report what a bump would contain; write nothing
-    sync_specs.py --check         verify gitlink, config and working tree agree
+    sync_specs.py --check         verify the checkout matches the config and is clean
     sync_specs.py --print-sha     print the recorded SHA alone
 """
 
@@ -23,7 +24,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "specs" / "config.json"
-SUBMODULE = ROOT / "specs" / "upstream"
+CHECKOUT = ROOT / "specs" / "upstream"
 
 
 def run(args: list[str], cwd: pathlib.Path = ROOT) -> str:
@@ -48,11 +49,11 @@ def save_config(config: dict) -> None:
         f.write("\n")
 
 
-def gitlink_sha() -> str:
-    """The revision the submodule is checked out at."""
-    if not (SUBMODULE / ".git").exists():
-        sys.exit(f"{SUBMODULE} is not checked out; run: git submodule update --init")
-    return run(["git", "rev-parse", "HEAD"], cwd=SUBMODULE)
+def checkout_sha() -> str:
+    """The revision specs/upstream sits at."""
+    if not (CHECKOUT / ".git").exists():
+        sys.exit("specs/upstream is missing; run: .github/scripts/sync_specs.py --ensure")
+    return run(["git", "rev-parse", "HEAD"], cwd=CHECKOUT)
 
 
 def spec_suite(path: str) -> str:
@@ -63,7 +64,7 @@ def spec_suite(path: str) -> str:
 
 def churn(current: str, target: str) -> tuple[dict, list[str], list[str]]:
     """Fixture and prose changes between two revisions, grouped by specification."""
-    raw = run(["git", "diff", "--name-status", f"{current}..{target}", "--", "source/"], cwd=SUBMODULE)
+    raw = run(["git", "diff", "--name-status", f"{current}..{target}", "--", "source/"], cwd=CHECKOUT)
     by_suite: dict[str, dict[str, int]] = {}
     added_fixtures: list[str] = []
     removed_fixtures: list[str] = []
@@ -134,21 +135,21 @@ def describe_range(current: str, target: str) -> None:
     print(f"target:  {target}")
     if current == target:
         return
-    count = run(["git", "rev-list", "--count", f"{current}..{target}"], cwd=SUBMODULE)
-    dates = run(["git", "log", "--format=%cs", f"{current}..{target}"], cwd=SUBMODULE).splitlines()
+    count = run(["git", "rev-list", "--count", f"{current}..{target}"], cwd=CHECKOUT)
+    dates = run(["git", "log", "--format=%cs", f"{current}..{target}"], cwd=CHECKOUT).splitlines()
     span = f" ({dates[-1]} to {dates[0]})" if dates else ""
     print(f"{count} upstream commits{span}")
 
 
 def cmd_check(config: dict) -> int:
     declared = config["specifications"]["sha"]
-    actual = gitlink_sha()
+    actual = checkout_sha()
     if declared != actual:
         print(f"specs/config.json declares {declared}", file=sys.stderr)
         print(f"specs/upstream is at      {actual}", file=sys.stderr)
-        print("Run .github/scripts/sync_specs.py --sha <rev> to agree on one.", file=sys.stderr)
+        print("Run sync_specs.py --ensure to move the checkout, or --sha <rev> to repin.", file=sys.stderr)
         return 1
-    dirty = run(["git", "status", "--porcelain"], cwd=SUBMODULE)
+    dirty = run(["git", "status", "--porcelain"], cwd=CHECKOUT)
     if dirty:
         print(f"specs/upstream has local modifications:\n{dirty}", file=sys.stderr)
         return 1
@@ -156,41 +157,65 @@ def cmd_check(config: dict) -> int:
     return 0
 
 
+def cmd_ensure(config: dict) -> int:
+    """Make specs/upstream be exactly the revision specs/config.json records."""
+    declared = config["specifications"]["sha"]
+    if not (CHECKOUT / ".git").exists():
+        CHECKOUT.mkdir(parents=True, exist_ok=True)
+        print(f"Cloning {config['specifications']['repository']} into specs/upstream.")
+        run(["git", "init", "-q", "."], cwd=CHECKOUT)
+        run(["git", "remote", "add", "origin", config["specifications"]["repository"]], cwd=CHECKOUT)
+    elif checkout_sha() == declared:
+        print(f"specs/upstream is already at {declared}")
+        return 0
+    # The revision may predate what a previous fetch brought in, so ask for it by name.
+    run(["git", "fetch", "-q", "origin", declared], cwd=CHECKOUT)
+    run(["git", "checkout", "-q", "--detach", declared], cwd=CHECKOUT)
+    print(f"specs/upstream is at {declared}")
+    return 0
+
+
 def resolve_target(config: dict, sha: str | None) -> str:
     """The revision to move to: an explicit one, or the tip of the configured branch."""
     if sha:
-        return run(["git", "rev-parse", f"{sha}^{{commit}}"], cwd=SUBMODULE)
+        # The checkout only holds what the pinned revision reaches, so a newer one needs fetching.
+        found = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{sha}^{{commit}}"],
+                               cwd=CHECKOUT, capture_output=True, text=True)
+        if found.returncode != 0:
+            print(f"Fetching {sha} from upstream.")
+            run(["git", "fetch", "-q", "origin", sha], cwd=CHECKOUT)
+        return run(["git", "rev-parse", f"{sha}^{{commit}}"], cwd=CHECKOUT)
     branch = config["specifications"].get("branch", "master")
     print(f"Fetching {branch} from upstream.")
-    run(["git", "fetch", "origin", branch], cwd=SUBMODULE)
-    return run(["git", "rev-parse", "FETCH_HEAD"], cwd=SUBMODULE)
+    run(["git", "fetch", "origin", branch], cwd=CHECKOUT)
+    return run(["git", "rev-parse", "FETCH_HEAD"], cwd=CHECKOUT)
 
 
 def cmd_dry_run(config: dict, sha: str | None) -> int:
-    current, target = gitlink_sha(), resolve_target(config, sha)
+    current, target = checkout_sha(), resolve_target(config, sha)
     describe_range(current, target)
     if current == target:
         print("Already at target; nothing to adopt.")
         return 0
     report_churn(config, current, target)
-    print("\nDry run: specs/config.json and the submodule are unchanged.")
+    print("\nDry run: specs/config.json and specs/upstream are unchanged.")
     return 0
 
 
 def cmd_sync(config: dict, sha: str | None) -> int:
-    current, target = gitlink_sha(), resolve_target(config, sha)
+    current, target = checkout_sha(), resolve_target(config, sha)
     describe_range(current, target)
     if current == target:
         print("Already at target; nothing to do.")
         return 0
     report_churn(config, current, target)
-    run(["git", "checkout", "--detach", target], cwd=SUBMODULE)
+    run(["git", "checkout", "--detach", target], cwd=CHECKOUT)
     config["specifications"]["sha"] = target
-    config["specifications"]["committed"] = run(["git", "log", "-1", "--format=%cs", target], cwd=SUBMODULE)
+    config["specifications"]["committed"] = run(["git", "log", "-1", "--format=%cs", target], cwd=CHECKOUT)
     config["specifications"]["synced"] = datetime.date.today().isoformat()
     save_config(config)
     print(f"\nMoved specs/upstream to {target} and recorded it in specs/config.json.")
-    print("Review the change, then run: git add specs/config.json specs/upstream && git commit")
+    print("Review the change, then run: git add specs/config.json && git commit")
     return 0
 
 
@@ -198,7 +223,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sha", help="pin to this revision instead of the branch tip")
     parser.add_argument("--dry-run", action="store_true", help="report what a bump would contain; write nothing")
-    parser.add_argument("--check", action="store_true", help="verify gitlink, config and working tree agree")
+    parser.add_argument("--check", action="store_true", help="verify the checkout matches the config and is clean")
+    parser.add_argument("--ensure", action="store_true", help="clone or move specs/upstream to the recorded revision")
     parser.add_argument("--print-sha", action="store_true", help="print the recorded revision alone")
     args = parser.parse_args()
 
@@ -206,6 +232,8 @@ def main() -> int:
     if args.print_sha:
         print(config["specifications"]["sha"])
         return 0
+    if args.ensure:
+        return cmd_ensure(config)
     if args.check:
         return cmd_check(config)
     if args.dry_run:
