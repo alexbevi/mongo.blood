@@ -65,6 +65,30 @@ entry holds counts only and names the suite it belongs to; what that suite is ca
 layer it sits in stays in `config.json`, so the two can't disagree. A suite covered by both
 runners, such as read/write concern, produces one entry per runner.
 
+## The compatibility table
+
+`spec_table.py` joins this directory's config to the ledgers and prints a markdown table of
+how far the driver conforms, grouped by driver layer. One command does the whole thing, from
+a running server to the printed table:
+
+```sh
+MONGO_VERSION=8.0 bash .github/scripts/integration.sh specs
+```
+
+It writes nothing but the ledgers, which are ignored by git. To print the table from ledgers
+you already have:
+
+```sh
+python3 .github/scripts/spec_table.py
+```
+
+The rate counts strictly: a test skipped because it needs an unsupported operation or option
+counts against its suite, and so does a deliberate deviation, because both are specification
+behaviour the driver doesn't cover. Only two things stay out of the denominator, since the
+driver was never asked to pass them: fixtures gated to another server version by
+`runOnRequirements`, and tests turned off here. The table's footnote breaks the rest down by
+suite and by reason.
+
 ## Which revision is pinned
 
 `config.json` is the source of truth. Its `specifications.sha` is what CI checks out, and

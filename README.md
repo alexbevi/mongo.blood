@@ -164,6 +164,7 @@ Run `git submodule update --init specs/upstream` once to fetch MongoDB's [specif
 | `bash .github/scripts/integration.sh failover` | Secondary reads and a primary election | 37211–37213 |
 | `bash .github/scripts/integration.sh tls` | SCRAM login and certificate checks | 37201 |
 | `bash .github/scripts/integration.sh app` | The [skill](skills/mongo-blood/SKILL.md)'s program and tests in a new project | 37202 |
+| `bash .github/scripts/integration.sh specs` | Every specification suite, then prints the [compatibility table](specs/README.md) | 37198 |
 
 > [!CAUTION]
 > Set `MONGO_TEST_URL` manually only for a **disposable deployment**. The [live tests](live_tests.blood) write and drop databases named `blood_mongo_*`, configure failpoints and can force a primary stepdown on replica sets with at least three members.
