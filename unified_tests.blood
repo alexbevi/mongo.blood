@@ -913,14 +913,21 @@ priv struct Score {
     priv elsewhere: u64 = 0,
     /// Counts by reason.
     priv skipped: Map<str, u64> = Map.new<str, u64>(),
+    /// Turned off by `specs/config.json`, counted by reason.
+    priv disabled: Map<str, u64> = Map.new<str, u64>(),
     priv differences: Map<str, u64> = Map.new<str, u64>(),
     priv failures: Vec<str> = [],
 }
 
-priv fn run_file(runner: mongo.Client, url: str, version: str, name: str, file: bson.Document, only: str, mut score: Score) needs { mongo.Io, Wire } {
+priv fn run_file(runner: mongo.Client, url: str, version: str, config: mongo.internal.specs.Config, suite: str,
+    name: str, file: bson.Document, only: str, mut score: Score) needs { mongo.Io, Wire } {
     for case in parts(file, "tests") {
         let title = "${name} / ${text(case, "description")}"
         if !title.contains(only) { continue }
+        if disabled_because(config.disabled, suite, title) is .Some(why) {
+            score.disabled.insert(why.clone(), (score.disabled.lookup(why) ?? 0) + 1)
+            continue
+        }
         if !fits(file, version) || !fits(case, version) || case.contains("skipReason") {
             score.elsewhere += 1
             continue
@@ -936,9 +943,9 @@ priv fn run_file(runner: mongo.Client, url: str, version: str, name: str, file: 
             Wrong { what } => .Some(what),
             e => .Some("${e}"),
         }
-        match (failure, known_difference(title)) {
+        match (failure, known_difference(config.known_differences, title)) {
             (.None, .None) => score.passed += 1,
-            (.None, .Some(_)) => score.failures.push("${title}: passes, so remove it from DIFFERENCES"),
+            (.None, .Some(_)) => score.failures.push("${title}: passes, so remove it from known_differences in specs/config.json"),
             (.Some(what), .Some(d)) if what.contains(d.failure) => {
                 score.differences.insert(d.reason.clone(), (score.differences.lookup(d.reason) ?? 0) + 1)
             },
@@ -949,72 +956,47 @@ priv fn run_file(runner: mongo.Client, url: str, version: str, name: str, file: 
     }
 }
 
-/// A test that fails because this driver deliberately differs from MongoDB's own.
-priv struct Difference {
-    /// Parts of the file name and of the test's description.
-    priv file: str,
-    priv case: str,
-    /// Part of the expected failure. Any other failure counts as a regression.
-    priv failure: str,
-    priv reason: str,
-}
-
-priv const DIFFERENCES: [Difference; 20] = [
-    Difference { file: "aggregate-write-readPreference.json", case: "for 5.0+ server", failure: "readPreference is missing", reason: "aggregations that write always use the primary" },
-    Difference { file: "", case: "sets comment on getMore", failure: "getMore: .comment is missing", reason: "comments are sent with the first command only" },
-    Difference { file: "-serverErrors.json", case: "two connection failures", failure: "no label RetryableWriteError", reason: "is_outcome_unknown reports an uncertain write instead of a label" },
-    Difference { file: "bulkWrite.json", case: "First insertOne is never committed", failure: "the result is missing", reason: "a bulk write that never started returns only the cause" },
-    Difference { file: "abort.json", case: "two aborts", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
-    Difference { file: "abort.json", case: "abort without start", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
-    Difference { file: "abort.json", case: "abort directly after", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
-    Difference { file: "commit.json", case: "reset session state abort", failure: "abortTransaction should have failed", reason: "abort returns nothing" },
-    Difference { file: "commit.json", case: "/ commit after", failure: "no transaction started", reason: "an aborted transaction counts as not started" },
-    Difference { file: "backpressure-retryable-abort.json", case: "", failure: "2 events instead of 4", reason: "the overload labels of MongoDB 9 aren't supported" },
-    Difference { file: "backpressure-", case: "maxAttempts=2", failure: "events instead of", reason: "the overload labels of MongoDB 9 aren't supported" },
-    Difference { file: "backpressure-", case: "", failure: "(code 112, WriteConflict)", reason: "the overload labels of MongoDB 9 aren't supported" },
-    Difference { file: "error-labels", case: "CommitResult labels to connection errors", failure: "no label RetryableWriteError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
-    Difference { file: "error-labels.json", case: "add TransientTransactionError label to connection", failure: "no label TransientTransactionError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
-    Difference { file: "do-not-retry-read-in-transaction.json", case: "", failure: "no label TransientTransactionError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
-    Difference { file: "retryable-writes.json", case: "writes are not retried", failure: "no label TransientTransactionError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
-    Difference { file: "retryable-commit.json", case: "fails after two errors", failure: "no label RetryableWriteError", reason: "connection errors carry no labels, and with_transaction checks their kind" },
-    Difference { file: "read-concern.json", case: "ignores collection readConcern", failure: ".readConcern is there", reason: "transactions accept the collection's read concern, because they have no options" },
-    Difference { file: "transaction-options.json", case: "readPreference inherited", failure: "find should have failed", reason: "reads in a transaction always use the primary" },
-    Difference { file: "change-streams-resume-errorLabels.json", case: "does not resume if error does not", failure: "iterateUntilDocumentOrError should have failed", reason: "change streams resume after more errors than required" },
-]
-
-priv fn known_difference(title: str) -> Option<Difference> {
-    for d in DIFFERENCES { if title.contains(d.file) && title.contains(d.case) { return .Some(d.clone()) } }
+/// A deliberate difference that applies to this test, by file name and description. An empty
+/// field in the rule matches anything, which is how one rule covers a whole file or every file.
+priv fn known_difference(rules: Vec<mongo.internal.specs.Rule>, title: str) -> Option<mongo.internal.specs.Rule> {
+    for d in rules { if title.contains(d.file) && title.contains(d.case) { return .Some(d.clone()) } }
     .None
 }
 
-/// Folders of the specifications, with the fewest tests that must pass on MongoDB 7.0 and newer. This catches tests that
-/// are skipped by mistake.
-priv const FOLDERS: [(str, u64); 11] = [
-    ("crud", 195), ("retryable-reads", 200), ("retryable-writes", 100), ("transactions", 84), ("transactions-convenient-api", 23), ("sessions", 11),
-    ("change-streams", 55), ("read-write-concern", 28), ("collection-management", 6), ("run-command", 7), ("causal-consistency", 15),
-]
+/// Why `specs/config.json` turns this test off, if it does. A disabled test is left out of the
+/// run rather than reported as a failure.
+priv fn disabled_because(rules: Vec<mongo.internal.specs.Rule>, suite: str, title: str) -> Option<str> {
+    for d in rules {
+        if d.suite == suite && title.contains(d.file) && title.contains(d.case) { return .Some(d.reason.clone()) }
+    }
+    .None
+}
 
 /// Runs a folder, prints a summary, and returns the number of failures.
-priv fn run_folder(runner: mongo.Client, url: str, version: str, root: str, folder: str, at_least: u64) -> u64
+priv fn run_folder(runner: mongo.Client, url: str, version: str, root: str,
+    config: mongo.internal.specs.Config, suite: mongo.internal.specs.Suite) -> u64
     needs { mongo.Io, std.sys.Env } fails { std.sys.IoError, std.Malformed, bson.Error } {
     let only = std.sys.Env.var("MONGO_TEST_ONLY") ?? ""
     let score = Score {}
     provide { Wire.Recorder } {
         provide { WatchedNet } {
-            for found in std.fs_ops.walk_dir("${root}/source/${folder}")? {
+            for found in std.fs_ops.walk_dir("${root}/source/${suite.path}")? {
                 if !found.path.ends_with(".json") { continue }
                 let file = bson.Document.from_json(std.sys.Fs.read_text(found.path)?)?
-                if file.contains("schemaVersion") { run_file(runner, url, version, std.path.file_name(found.path) ?? "", file, only, mut score) }
+                if file.contains("schemaVersion") {
+                    run_file(runner, url, version, config, suite.id, std.path.file_name(found.path) ?? "", file, only, mut score)
+                }
             }
         }
     }
-    if only.is_empty() && version_number(version) >= version_number("7") && score.passed < at_least {
-        score.failures.push("${folder}: ${score.passed} tests passed, expected at least ${at_least}")
+    if only.is_empty() && version_number(version) >= version_number("7") && score.passed < suite.min_passed {
+        score.failures.push("${suite.id}: ${score.passed} tests passed, expected at least ${suite.min_passed}")
     }
     for line in score.failures { let _ = dbg(line.clone()) }
     for key in score.skipped.keys_view() { let _ = dbg("skipped ${score.skipped.lookup(key) ?? 0}: ${key}") }
     for key in score.differences.keys_view() { let _ = dbg("different ${score.differences.lookup(key) ?? 0}: ${key}") }
-    let _ = dbg("${folder}: ${score.passed} passed, ${score.failures.len()} failed, ${score.elsewhere} not for this server")
+    for key in score.disabled.keys_view() { let _ = dbg("disabled ${score.disabled.lookup(key) ?? 0}: ${key}") }
+    let _ = dbg("${suite.id}: ${score.passed} passed, ${score.failures.len()} failed, ${score.elsewhere} not for this server")
     score.failures.len()
 }
 
@@ -1030,14 +1012,22 @@ priv fn require_test_server(runner: mongo.Client) needs { mongo.Io } fails { mon
     if !allowed { fail .Config("the shared tests drop collections, so they need a disposable server with enableTestCommands=1") }
 }
 
-/// Folders run one at a time, because fail points affect the whole server.
+/// Suites come from `specs/config.json` and run one at a time, because fail points affect the whole server.
 priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.Env } fails { mongo.Error, std.sys.IoError, std.Malformed, bson.Error } {
     let runner = mongo.Client.connect(url_with(url, bson.doc().with("w", "majority")))?
     defer runner.close()
     require_test_server(runner)?
     let version = text(runner.database("admin").run_command(bson.doc().with("buildInfo", 1i32))?, "version")
+    let config = mongo.internal.specs.config()?
     let failed: u64 = 0
-    for (folder, at_least) in FOLDERS { failed += run_folder(runner, url, version, root, folder, at_least)? }
+    let ran: u64 = 0
+    for suite in config.suites {
+        if suite.runner != "unified" { continue }
+        ran += 1
+        failed += run_folder(runner, url, version, root, config, suite)?
+    }
+    // An empty or mistyped suite list would otherwise look like a clean run.
+    if ran == 0 { fail mongo.Error.Config("specs/config.json lists no suite with runner \"unified\"") }
     failed
 }
 

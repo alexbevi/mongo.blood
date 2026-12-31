@@ -18,3 +18,84 @@ pub fn root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let fetched = std.sys.Fs.exists("${SUBMODULE}/source") catch { std.sys.IoError => false }
     if fetched { .Some(SUBMODULE) } else { .None }
 }
+
+// The configuration
+
+/// One specification suite, as `specs/config.json` describes it.
+pub struct Suite {
+    pub id: str,
+    /// The group it appears under in the compatibility table.
+    pub layer: str,
+    pub title: str,
+    /// Which runner walks it: `unified`, `legacy` or `none`.
+    pub runner: str,
+    /// The folder under `source/`, for runners that walk one.
+    pub path: str,
+    /// `supported`, `partial`, `not-implemented` or `wont-implement`.
+    pub status: str,
+    /// The fewest tests that must pass on MongoDB 7.0 and newer, which catches a suite
+    /// that is being skipped by mistake.
+    pub min_passed: u64,
+    pub reason: str,
+}
+
+/// A rule that names tests by file and description. An empty field matches anything.
+pub struct Rule {
+    pub suite: str,
+    /// Part of the file name.
+    pub file: str,
+    /// Part of the test's description.
+    pub case: str,
+    /// Part of the expected failure, for a deliberate difference. Any other failure is a
+    /// regression.
+    pub failure: str,
+    pub reason: str,
+}
+
+/// Everything `specs/config.json` declares.
+pub struct Config {
+    /// The pinned revision of the specifications.
+    pub sha: str,
+    pub suites: Vec<Suite>,
+    /// Tests this package doesn't run at all.
+    pub disabled: Vec<Rule>,
+    /// Tests that fail because this driver deliberately differs from MongoDB's own.
+    pub known_differences: Vec<Rule>,
+}
+
+priv const CONFIG_PATH: str = "specs/config.json"
+
+priv fn text_of(d: bson.Document, key: str) -> str { d.get<str>(key) ?? "" }
+
+/// A JSON integer arrives as `Int32` or `Int64`, depending on how large it is.
+priv fn count_of(d: bson.Document, key: str) -> u64 {
+    match d.get_view(key) {
+        .Some(.Int32(n)) => if n > 0i32 { n.to_u64() } else { 0 },
+        .Some(.Int64(n)) => if n > 0i64 { n.to_u64() } else { 0 },
+        _ => 0,
+    }
+}
+
+priv fn rules_of(d: bson.Document, key: str) -> Vec<Rule> {
+    [Rule {
+        suite: text_of(entry, "suite"), file: text_of(entry, "file"), case: text_of(entry, "case"),
+        failure: text_of(entry, "failure"), reason: text_of(entry, "reason"),
+    } for entry in d.get<Vec<bson.Document>>(key) ?? []]
+}
+
+/// Reads `specs/config.json`, which is the source of truth for the pinned revision, the
+/// suites this package runs, and what it deliberately skips or differs on.
+pub fn config() -> Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, bson.Error } {
+    let file = bson.Document.from_json(std.sys.Fs.read_text(CONFIG_PATH)?)?
+    let pinned = file.get<bson.Document>("specifications") ?? bson.doc()
+    Config {
+        sha: text_of(pinned, "sha"),
+        suites: [Suite {
+            id: text_of(entry, "id"), layer: text_of(entry, "layer"), title: text_of(entry, "title"),
+            runner: text_of(entry, "runner"), path: text_of(entry, "path"), status: text_of(entry, "status"),
+            min_passed: count_of(entry, "min_passed"), reason: text_of(entry, "reason"),
+        } for entry in file.get<Vec<bson.Document>>("suites") ?? []],
+        disabled: rules_of(file, "disabled"),
+        known_differences: rules_of(file, "known_differences"),
+    }
+}

@@ -25,6 +25,32 @@ Tests that read fixtures do nothing when they can't find them, so a missing subm
 `blood test` pass without exercising any specification. `MONGODB_SPECS` still overrides the
 location if you want to point at a checkout of your own.
 
+## Turning tests off
+
+`config.json` has two lists for tests this driver doesn't pass.
+
+`disabled` leaves tests out of the run entirely, for behaviour we don't support and may never
+support. A rule names a suite and, optionally, part of a file name and part of a test's
+description; an omitted field matches anything, so one rule can cover a single test, a whole
+file, or a whole suite:
+
+```json
+{ "suite": "transactions", "file": "mongos-pin-auto.json", "reason": "sharded transactions are unsupported" }
+```
+
+`known_differences` is for tests that run and are *expected* to fail, because this driver
+deliberately behaves differently from MongoDB's own drivers. Each rule names the failure it
+expects, so any other failure is still reported as a regression, and a rule whose test starts
+passing is reported too:
+
+```json
+{ "file": "abort.json", "case": "two aborts",
+  "failure": "abortTransaction should have failed", "reason": "abort returns nothing" }
+```
+
+Each suite also carries `min_passed`, the fewest tests that must pass on MongoDB 7.0 and newer.
+It catches a suite that has quietly stopped running.
+
 ## Which revision is pinned
 
 `config.json` is the source of truth. Its `specifications.sha` is what CI checks out, and

@@ -5,5 +5,225 @@
     "sha": "49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d",
     "committed": "2026-12-08",
     "synced": "2026-12-31"
-  }
+  },
+  "suites": [
+    {
+      "id": "crud",
+      "layer": "Programmability",
+      "title": "CRUD",
+      "runner": "unified",
+      "path": "crud",
+      "status": "supported",
+      "min_passed": 195
+    },
+    {
+      "id": "retryable-reads",
+      "layer": "Resilience",
+      "title": "Retryable reads",
+      "runner": "unified",
+      "path": "retryable-reads",
+      "status": "supported",
+      "min_passed": 200
+    },
+    {
+      "id": "retryable-writes",
+      "layer": "Resilience",
+      "title": "Retryable writes",
+      "runner": "unified",
+      "path": "retryable-writes",
+      "status": "supported",
+      "min_passed": 100
+    },
+    {
+      "id": "transactions",
+      "layer": "Resilience",
+      "title": "Transactions",
+      "runner": "unified",
+      "path": "transactions",
+      "status": "supported",
+      "min_passed": 84
+    },
+    {
+      "id": "transactions-convenient-api",
+      "layer": "Resilience",
+      "title": "Convenient transactions API",
+      "runner": "unified",
+      "path": "transactions-convenient-api",
+      "status": "supported",
+      "min_passed": 23
+    },
+    {
+      "id": "sessions",
+      "layer": "Resilience",
+      "title": "Sessions",
+      "runner": "unified",
+      "path": "sessions",
+      "status": "supported",
+      "min_passed": 11
+    },
+    {
+      "id": "change-streams",
+      "layer": "Programmability",
+      "title": "Change streams",
+      "runner": "unified",
+      "path": "change-streams",
+      "status": "supported",
+      "min_passed": 55
+    },
+    {
+      "id": "read-write-concern",
+      "layer": "Programmability",
+      "title": "Read/write concern",
+      "runner": "unified",
+      "path": "read-write-concern",
+      "status": "supported",
+      "min_passed": 28
+    },
+    {
+      "id": "collection-management",
+      "layer": "Programmability",
+      "title": "Collection management",
+      "runner": "unified",
+      "path": "collection-management",
+      "status": "supported",
+      "min_passed": 6
+    },
+    {
+      "id": "run-command",
+      "layer": "Programmability",
+      "title": "Run command",
+      "runner": "unified",
+      "path": "run-command",
+      "status": "supported",
+      "min_passed": 7
+    },
+    {
+      "id": "causal-consistency",
+      "layer": "Resilience",
+      "title": "Causal consistency",
+      "runner": "unified",
+      "path": "causal-consistency",
+      "status": "supported",
+      "min_passed": 15
+    }
+  ],
+  "disabled": [],
+  "known_differences": [
+    {
+      "file": "aggregate-write-readPreference.json",
+      "case": "for 5.0+ server",
+      "failure": "readPreference is missing",
+      "reason": "aggregations that write always use the primary"
+    },
+    {
+      "case": "sets comment on getMore",
+      "failure": "getMore: .comment is missing",
+      "reason": "comments are sent with the first command only"
+    },
+    {
+      "file": "-serverErrors.json",
+      "case": "two connection failures",
+      "failure": "no label RetryableWriteError",
+      "reason": "is_outcome_unknown reports an uncertain write instead of a label"
+    },
+    {
+      "file": "bulkWrite.json",
+      "case": "First insertOne is never committed",
+      "failure": "the result is missing",
+      "reason": "a bulk write that never started returns only the cause"
+    },
+    {
+      "file": "abort.json",
+      "case": "two aborts",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "abort.json",
+      "case": "abort without start",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "abort.json",
+      "case": "abort directly after",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "commit.json",
+      "case": "reset session state abort",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "commit.json",
+      "case": "/ commit after",
+      "failure": "no transaction started",
+      "reason": "an aborted transaction counts as not started"
+    },
+    {
+      "file": "backpressure-retryable-abort.json",
+      "failure": "2 events instead of 4",
+      "reason": "the overload labels of MongoDB 9 aren't supported"
+    },
+    {
+      "file": "backpressure-",
+      "case": "maxAttempts=2",
+      "failure": "events instead of",
+      "reason": "the overload labels of MongoDB 9 aren't supported"
+    },
+    {
+      "file": "backpressure-",
+      "failure": "(code 112, WriteConflict)",
+      "reason": "the overload labels of MongoDB 9 aren't supported"
+    },
+    {
+      "file": "error-labels",
+      "case": "CommitResult labels to connection errors",
+      "failure": "no label RetryableWriteError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "error-labels.json",
+      "case": "add TransientTransactionError label to connection",
+      "failure": "no label TransientTransactionError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "do-not-retry-read-in-transaction.json",
+      "failure": "no label TransientTransactionError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "retryable-writes.json",
+      "case": "writes are not retried",
+      "failure": "no label TransientTransactionError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "retryable-commit.json",
+      "case": "fails after two errors",
+      "failure": "no label RetryableWriteError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "read-concern.json",
+      "case": "ignores collection readConcern",
+      "failure": ".readConcern is there",
+      "reason": "transactions accept the collection's read concern, because they have no options"
+    },
+    {
+      "file": "transaction-options.json",
+      "case": "readPreference inherited",
+      "failure": "find should have failed",
+      "reason": "reads in a transaction always use the primary"
+    },
+    {
+      "file": "change-streams-resume-errorLabels.json",
+      "case": "does not resume if error does not",
+      "failure": "iterateUntilDocumentOrError should have failed",
+      "reason": "change streams resume after more errors than required"
+    }
+  ]
 }
