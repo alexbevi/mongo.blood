@@ -972,6 +972,30 @@ priv fn disabled_because(rules: Vec<mongo.internal.specs.Rule>, suite: str, titl
     .None
 }
 
+/// A tally of counts by reason, as a document for the ledger.
+priv fn tally_doc(counts: Map<str, u64>) -> bson.Document {
+    let d = bson.doc()
+    for key in counts.keys_view() { d.insert(key, (counts.lookup(key) ?? 0).to_i64()) }
+    d
+}
+
+/// What a suite scored, for `specs/results`. Counts only: the suite's name and layer stay in
+/// `specs/config.json`, so the two never disagree.
+priv fn ledger_of(suite: mongo.internal.specs.Suite, sha: str, version: str, score: Score) -> bson.Document {
+    bson.doc()
+        .with("suite", suite.id.clone())
+        .with("runner", "unified")
+        .with("spec_sha", sha.clone())
+        .with("server_version", version.clone())
+        .with("passed", score.passed.to_i64())
+        .with("failed", score.failures.len().to_i64())
+        .with("elsewhere", score.elsewhere.to_i64())
+        .with("min_passed", suite.min_passed.to_i64())
+        .with("skipped", tally_doc(score.skipped))
+        .with("differences", tally_doc(score.differences))
+        .with("disabled", tally_doc(score.disabled))
+}
+
 /// Runs a folder, prints a summary, and returns the number of failures.
 priv fn run_folder(runner: mongo.Client, url: str, version: str, root: str,
     config: mongo.internal.specs.Config, suite: mongo.internal.specs.Suite) -> u64
@@ -997,6 +1021,7 @@ priv fn run_folder(runner: mongo.Client, url: str, version: str, root: str,
     for key in score.differences.keys_view() { let _ = dbg("different ${score.differences.lookup(key) ?? 0}: ${key}") }
     for key in score.disabled.keys_view() { let _ = dbg("disabled ${score.disabled.lookup(key) ?? 0}: ${key}") }
     let _ = dbg("${suite.id}: ${score.passed} passed, ${score.failures.len()} failed, ${score.elsewhere} not for this server")
+    mongo.internal.specs.write_ledger(suite.id, ledger_of(suite, config.sha, version, score))?
     score.failures.len()
 }
 
@@ -1022,12 +1047,12 @@ priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.E
     let failed: u64 = 0
     let ran: u64 = 0
     for suite in config.suites {
-        if suite.runner != "unified" { continue }
+        if !mongo.internal.specs.runs_with(suite, "unified") { continue }
         ran += 1
         failed += run_folder(runner, url, version, root, config, suite)?
     }
     // An empty or mistyped suite list would otherwise look like a clean run.
-    if ran == 0 { fail mongo.Error.Config("specs/config.json lists no suite with runner \"unified\"") }
+    if ran == 0 { fail mongo.Error.Config("specs/config.json lists no suite run by \"unified\"") }
     failed
 }
 

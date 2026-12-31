@@ -8,7 +8,7 @@ checkout and the rules for how this driver treats it.
 |---|---|
 | `upstream/` | A git submodule: MongoDB's specifications. Never edit it by hand. |
 | `config.json` | The pinned revision, plus the suites we run and what we deliberately skip. |
-| `results/` | Generated test ledgers. Not committed. |
+| `results/` | Generated test ledgers, written only when asked. Not committed. |
 
 The specifications are licensed separately from this driver. See
 [`upstream/LICENSE`](upstream/LICENSE).
@@ -50,6 +50,20 @@ passing is reported too:
 
 Each suite also carries `min_passed`, the fewest tests that must pass on MongoDB 7.0 and newer.
 It catches a suite that has quietly stopped running.
+
+## Recording results
+
+Set `MONGO_SPEC_LEDGER` to a directory and each suite writes its counts there as JSON:
+
+```sh
+MONGO_SPEC_LEDGER=specs/results blood test -k official
+MONGO_SPEC_LEDGER=specs/results bash .github/scripts/integration.sh shared
+```
+
+Without it nothing is written, so an ordinary `blood test` leaves no files behind. A ledger
+entry holds counts only and names the suite it belongs to; what that suite is called and which
+layer it sits in stays in `config.json`, so the two can't disagree. A suite covered by both
+runners, such as read/write concern, produces one entry per runner.
 
 ## Which revision is pinned
 

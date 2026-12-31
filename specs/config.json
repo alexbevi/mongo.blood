@@ -11,7 +11,9 @@
       "id": "crud",
       "layer": "Programmability",
       "title": "CRUD",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "crud",
       "status": "supported",
       "min_passed": 195
@@ -20,7 +22,9 @@
       "id": "retryable-reads",
       "layer": "Resilience",
       "title": "Retryable reads",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "retryable-reads",
       "status": "supported",
       "min_passed": 200
@@ -29,7 +33,9 @@
       "id": "retryable-writes",
       "layer": "Resilience",
       "title": "Retryable writes",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "retryable-writes",
       "status": "supported",
       "min_passed": 100
@@ -38,7 +44,9 @@
       "id": "transactions",
       "layer": "Resilience",
       "title": "Transactions",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "transactions",
       "status": "supported",
       "min_passed": 84
@@ -47,7 +55,9 @@
       "id": "transactions-convenient-api",
       "layer": "Resilience",
       "title": "Convenient transactions API",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "transactions-convenient-api",
       "status": "supported",
       "min_passed": 23
@@ -56,7 +66,9 @@
       "id": "sessions",
       "layer": "Resilience",
       "title": "Sessions",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "sessions",
       "status": "supported",
       "min_passed": 11
@@ -65,7 +77,9 @@
       "id": "change-streams",
       "layer": "Programmability",
       "title": "Change streams",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "change-streams",
       "status": "supported",
       "min_passed": 55
@@ -74,7 +88,10 @@
       "id": "read-write-concern",
       "layer": "Programmability",
       "title": "Read/write concern",
-      "runner": "unified",
+      "runners": [
+        "legacy",
+        "unified"
+      ],
       "path": "read-write-concern",
       "status": "supported",
       "min_passed": 28
@@ -83,7 +100,9 @@
       "id": "collection-management",
       "layer": "Programmability",
       "title": "Collection management",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "collection-management",
       "status": "supported",
       "min_passed": 6
@@ -92,7 +111,9 @@
       "id": "run-command",
       "layer": "Programmability",
       "title": "Run command",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "run-command",
       "status": "supported",
       "min_passed": 7
@@ -101,10 +122,78 @@
       "id": "causal-consistency",
       "layer": "Resilience",
       "title": "Causal consistency",
-      "runner": "unified",
+      "runners": [
+        "unified"
+      ],
       "path": "causal-consistency",
       "status": "supported",
       "min_passed": 15
+    },
+    {
+      "id": "connection-string",
+      "layer": "Communication",
+      "title": "Connection string",
+      "runners": [
+        "legacy"
+      ],
+      "path": "connection-string/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "uri-options",
+      "layer": "Communication",
+      "title": "URI options",
+      "runners": [
+        "legacy"
+      ],
+      "path": "uri-options/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "initial-dns-seedlist-discovery",
+      "layer": "Communication",
+      "title": "Initial DNS seedlist discovery",
+      "runners": [
+        "legacy"
+      ],
+      "path": "initial-dns-seedlist-discovery/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "auth",
+      "layer": "Authentication",
+      "title": "Authentication",
+      "runners": [
+        "legacy"
+      ],
+      "path": "auth/tests/legacy",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "server-discovery-and-monitoring",
+      "layer": "Connectivity",
+      "title": "Server discovery and monitoring",
+      "runners": [
+        "legacy"
+      ],
+      "path": "server-discovery-and-monitoring/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "server-selection",
+      "layer": "Availability",
+      "title": "Server selection",
+      "runners": [
+        "legacy"
+      ],
+      "path": "server-selection/tests",
+      "status": "supported",
+      "min_passed": 0
     }
   ],
   "disabled": [],

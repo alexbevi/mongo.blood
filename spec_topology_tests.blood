@@ -110,7 +110,7 @@ test "official server discovery tests (needs the specs submodule)" {
                     check_discovery(mut t, "${folder}/${name}", file)?
                 }
             }
-            report(t, "server discovery")
+            report(t, "server-discovery-and-monitoring", "server discovery")?
         }
         assert t.failures.is_empty()
         assert root is .None || t.cases >= 170
@@ -192,7 +192,7 @@ test "official server selection tests (needs the specs submodule)" {
             for (name, file) in spec_files(path, "server-selection/tests/server_selection")? {
                 check_selection(mut t, "${text_of(sub(file, "topology_description"), "type")} ${text_of(file, "operation")} ${name}", file)?
             }
-            report(t, "server selection")
+            report(t, "server-selection", "server selection")?
         }
         assert t.failures.is_empty()
         assert root is .None || t.cases >= 80

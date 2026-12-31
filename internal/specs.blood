@@ -27,8 +27,8 @@ pub struct Suite {
     /// The group it appears under in the compatibility table.
     pub layer: str,
     pub title: str,
-    /// Which runner walks it: `unified`, `legacy` or `none`.
-    pub runner: str,
+    /// Which runners cover it: `unified`, `legacy`, or both. Empty means no runner yet.
+    pub runners: Vec<str>,
     /// The folder under `source/`, for runners that walk one.
     pub path: str,
     /// `supported`, `partial`, `not-implemented` or `wont-implement`.
@@ -65,6 +65,12 @@ pub struct Config {
 
 priv const CONFIG_PATH: str = "specs/config.json"
 
+/// Whether `runner` covers this suite.
+pub fn runs_with(suite: Suite, runner: str) -> bool {
+    for name in suite.runners { if name == runner { return true } }
+    false
+}
+
 priv fn text_of(d: bson.Document, key: str) -> str { d.get<str>(key) ?? "" }
 
 /// A JSON integer arrives as `Int32` or `Int64`, depending on how large it is.
@@ -92,10 +98,28 @@ pub fn config() -> Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malf
         sha: text_of(pinned, "sha"),
         suites: [Suite {
             id: text_of(entry, "id"), layer: text_of(entry, "layer"), title: text_of(entry, "title"),
-            runner: text_of(entry, "runner"), path: text_of(entry, "path"), status: text_of(entry, "status"),
+            runners: entry.get<Vec<str>>("runners") ?? [], path: text_of(entry, "path"), status: text_of(entry, "status"),
             min_passed: count_of(entry, "min_passed"), reason: text_of(entry, "reason"),
         } for entry in file.get<Vec<bson.Document>>("suites") ?? []],
         disabled: rules_of(file, "disabled"),
         known_differences: rules_of(file, "known_differences"),
     }
+}
+
+// Ledgers
+
+/// Where a test run records its results, or `.None` when it shouldn't record them.
+pub fn ledger_dir() -> Option<str> needs { std.sys.Env } { std.sys.Env.var("MONGO_SPEC_LEDGER") }
+
+/// Records one run's measurements as JSON under `MONGO_SPEC_LEDGER`, named `name.json`.
+///
+/// Nothing is written when `MONGO_SPEC_LEDGER` isn't set, so an ordinary `blood test` leaves no
+/// files behind. The ledger holds counts only; what each suite is called and which layer it
+/// belongs to stays in `specs/config.json`.
+pub fn write_ledger(name: str, report: bson.Document) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(dir) = ledger_dir() else { return }
+    std.sys.Fs.make_dir_all(dir)?
+    let out = std.bytes.Bytes.new()
+    out.push_str(report.to_json())
+    std.sys.Fs.write("${dir}/${name}.json", out.into_vec())?
 }

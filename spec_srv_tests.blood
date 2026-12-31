@@ -42,6 +42,10 @@ test "official SRV tests (set MONGO_TEST_DNS to run)" {
                 }
             }
             let _ = dbg("SRV: ${cases} cases, ${unsupported} need unsupported features")
+            internal.specs.write_ledger("srv", bson.doc()
+                .with("suite", "initial-dns-seedlist-discovery").with("runner", "legacy")
+                .with("cases", cases.to_i64()).with("unsupported", unsupported.to_i64())
+                .with("failed", failures.len().to_i64()))?
         }
         for line in failures { let _ = dbg(line.clone()) }
         assert failures.is_empty()
@@ -65,6 +69,10 @@ test "official SRV host name tests (needs the specs submodule)" {
                 let target = text_in(case.get("srvRecords")?.at(0)?, "target")
                 if internal.dns.trusted_host(name, target) is .Some(_) == (case.get_view("error") is .Some(_)) { failures.push(entry.name.clone()) }
             }
+            internal.specs.write_ledger("srv-host-names", bson.doc()
+                .with("suite", "initial-dns-seedlist-discovery").with("runner", "legacy")
+                .with("cases", cases.to_i64()).with("unsupported", 0i64)
+                .with("failed", failures.len().to_i64()))?
         }
         for line in failures { let _ = dbg(line.clone()) }
         assert failures.is_empty()
