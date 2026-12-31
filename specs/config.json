@@ -212,7 +212,7 @@
       "path": "compression",
       "status": "not-implemented",
       "min_passed": 0,
-      "reason": "exercised by integration.sh replica with zstd, snappy and zlib, but not by spec fixtures"
+      "reason": "integration.sh replica runs it with zstd, snappy and zlib, but no spec fixtures cover it"
     },
     {
       "id": "message",

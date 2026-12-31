@@ -1,8 +1,8 @@
 /// MongoDB's official connection string tests.
 ///
 /// They have their own license, so they aren't part of this package. They come from the
-/// `specs/upstream` submodule: run `git submodule update --init specs/upstream`. Without the
-/// fixtures, these tests do nothing.
+/// `specs/upstream` submodule, which `git submodule update --init specs/upstream` fetches.
+/// Without the fixtures, these tests do nothing.
 namespace mongo.tests
 
 /// Results of a spec run. Cases that need something this package says it doesn't support are

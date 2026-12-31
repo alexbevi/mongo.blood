@@ -1,12 +1,12 @@
 # MongoDB specifications
 
-The driver is tested against MongoDB's [specifications](https://github.com/mongodb/specifications),
-which define the behaviour every MongoDB driver shares. This directory holds the pinned
-checkout and the rules for how this driver treats it.
+MongoDB's [specifications](https://github.com/mongodb/specifications) define the behaviour
+every MongoDB driver shares. This directory holds the pinned checkout the tests read, and the
+rules for how this driver treats it.
 
 | Path | What it is |
 |---|---|
-| `upstream/` | A git submodule: MongoDB's specifications. Never edit it by hand. |
+| `upstream/` | A git submodule holding MongoDB's specifications. Never edit it by hand. |
 | `config.json` | The pinned revision, plus the suites we run and what we deliberately skip. |
 | `results/` | Generated test ledgers, written only when asked. Not committed. |
 
@@ -49,7 +49,7 @@ passing is reported too:
 ```
 
 Each suite also carries `min_passed`, the fewest tests that must pass on MongoDB 7.0 and newer.
-It catches a suite that has quietly stopped running.
+It catches a suite that stopped running.
 
 ## Recording results
 
@@ -60,23 +60,23 @@ MONGO_SPEC_LEDGER=specs/results blood test -k official
 MONGO_SPEC_LEDGER=specs/results bash .github/scripts/integration.sh shared
 ```
 
-Without it nothing is written, so an ordinary `blood test` leaves no files behind. A ledger
-entry holds counts only and names the suite it belongs to; what that suite is called and which
-layer it sits in stays in `config.json`, so the two can't disagree. A suite covered by both
-runners, such as read/write concern, produces one entry per runner.
+With it unset the tests write nothing, so an ordinary `blood test` leaves no files behind.
+A ledger entry holds counts and names the suite it belongs to. What that suite is called and
+which layer it sits in stays in `config.json`, so the two can't disagree. A suite that both
+runners cover, such as read/write concern, produces one entry per runner.
 
 ## The compatibility table
 
 `spec_table.py` joins this directory's config to the ledgers and prints a markdown table of
-how far the driver conforms, grouped by driver layer. One command does the whole thing, from
-a running server to the printed table:
+how far the driver conforms, grouped by driver layer. One command runs everything, from
+starting a server to printing the table:
 
 ```sh
 MONGO_VERSION=8.0 bash .github/scripts/integration.sh specs
 ```
 
-It writes nothing but the ledgers, which are ignored by git. To print the table from ledgers
-you already have:
+It writes nothing but the ledgers, and git ignores those. To print the table from ledgers you
+already have:
 
 ```sh
 python3 .github/scripts/spec_table.py
@@ -90,21 +90,21 @@ Each suite breaks into three buckets that add up to its total:
 | Failed | It ran and didn't. A `†` marks failures that are deliberate deviations. |
 | Skipped | It never ran, because it needs an operation or option the driver doesn't support, or because `disabled` turns it off. |
 
-Fixtures gated to another server version by `runOnRequirements` sit outside all three: the
+Fixtures gated to another server version by `runOnRequirements` sit outside all three. The
 driver was never asked to pass them, so they are in no column.
 
-Two percentages come out of that, because one number can't answer both questions:
+Two percentages come out of that, because one number can't answer both questions.
 
-- **Coverage** is passed ÷ total — how much of the specification the driver covers.
-- **Conformance** is passed ÷ (passed + failed) — of what it attempts, how much it gets right.
+- **Coverage** is passed ÷ total. How much of the specification the driver covers.
+- **Conformance** is passed ÷ (passed + failed). Of what it attempts, how much it gets right.
 
 A suite can conform completely and still cover little, which is what an unimplemented option
-looks like. Authentication reads 26.1% coverage at 100.0% conformance: everything it attempts
+looks like. Authentication reads 26.1% coverage at 100.0% conformance. Everything it attempts
 is correct, and it attempts a quarter of the specification.
 
 ## Which revision is pinned
 
-`config.json` is the source of truth. Its `specifications.sha` is what CI checks out, and
+`config.json` is the source of truth. CI checks out its `specifications.sha`, and
 `.github/scripts/sync_specs.py --check` fails if the submodule has drifted away from it.
 
 ## Moving to a newer revision
@@ -124,5 +124,5 @@ python3 .github/scripts/sync_specs.py
 git add specs/config.json specs/upstream && git commit
 ```
 
-`--sha <rev>` pins a specific revision instead of the branch tip, which is also how you go
-back if a bump turns out badly.
+`--sha <rev>` pins one revision instead of the branch tip, which is also how you go back if a
+bump turns out badly.

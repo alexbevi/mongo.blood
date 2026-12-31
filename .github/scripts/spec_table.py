@@ -2,7 +2,7 @@
 """Print the specification compatibility table as markdown.
 
 Reads what each suite is from ``specs/config.json`` and what it scored from the ledgers a
-test run wrote under ``MONGO_SPEC_LEDGER``. Writes nothing: redirect it, or paste the output
+test run wrote under ``MONGO_SPEC_LEDGER``. Writes nothing, so redirect it or paste the output
 where you want it.
 
     MONGO_SPEC_LEDGER=specs/results bash .github/scripts/integration.sh shared
@@ -24,7 +24,7 @@ CONFIG = ROOT / "specs" / "config.json"
 LEDGERS = ROOT / "specs" / "results"
 
 # The order layers appear in, and the marker each status renders as.
-LAYERS = ["Serialization", "Communication", "Connectivity", "Authentication", "Availability",
+LAYERS = ["Communication", "Connectivity", "Authentication", "Availability",
           "Resilience", "Programmability", "Observability", "Testability"]
 COMPLETE, PARTIAL, MISSING, NEVER = "🟢", "🟡", "🔴", "⚪"
 
@@ -41,12 +41,13 @@ def load_ledgers(directory: pathlib.Path) -> dict[str, list[dict]]:
 
 
 class Counts:
-    """One suite's tests, in four buckets that add up to `total`.
+    """One suite's tests, counted.
 
-    `passed`, `failed` and `skipped` partition everything the driver was asked to do.
+    `passed`, `failed` and `skipped` cover everything the driver was asked to do, and add up
+    to `total`. The other two fields explain those three rather than adding to them.
     `by_design` is the part of `failed` that comes from a deliberate deviation rather than a
-    defect, and `elsewhere` is outside the four buckets entirely: those fixtures are gated to
-    another server version by `runOnRequirements`, so the driver was never asked to pass them.
+    defect. `elsewhere` counts fixtures gated to another server version by `runOnRequirements`,
+    which the driver was never asked to pass, so they sit outside all three.
     """
 
     def __init__(self) -> None:
@@ -148,7 +149,7 @@ def notes(config: dict, by_suite: dict[str, list[dict]], totals: "Counts") -> li
     out = []
     if skipped:
         out.append(f"**Skipped ({totals.skipped}).** Tests the driver didn't attempt, because they "
-                   f"need an operation or option it doesn't support: {breakdown(skipped)}.")
+                   f"need an operation or option it doesn't support. {breakdown(skipped)}.")
         if reasons:
             top = sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
             out += ["", f"Most common reasons: {', '.join(f'{w} ({n})' for w, n in top)}."]
@@ -158,15 +159,16 @@ def notes(config: dict, by_suite: dict[str, list[dict]], totals: "Counts") -> li
         out.append("")
     if by_design:
         out.append(f"**Failed by design ({totals.by_design}).** Where this driver deliberately differs "
-                   f"from MongoDB's own: {breakdown(by_design)}. Each one declares the failure it "
-                   f"expects, so any other failure is still reported as a regression.")
+                   f"from MongoDB's own. {breakdown(by_design)}. Each rule declares the failure it "
+                   f"expects, so the runner still reports any other failure as a regression.")
         out.append("")
     if elsewhere:
-        out.append(f"**Outside the totals ({totals.elsewhere}).** Fixtures gated to another server "
-                   f"version by `runOnRequirements`, against MongoDB "
-                   f"{next(iter(e.get('server_version', '?') for es in by_suite.values() for e in es if e.get('server_version')), '?')}: "
-                   f"{breakdown(elsewhere)}. The driver was never asked to pass them, so they are in "
-                   f"no column.")
+        server = next(iter(e["server_version"] for es in by_suite.values() for e in es
+                           if e.get("server_version")), "?")
+        out.append(f"**Outside the totals ({totals.elsewhere}).** Fixtures gated by "
+                   f"`runOnRequirements` to a server other than the MongoDB {server} these ran "
+                   f"against. {breakdown(elsewhere)}. The driver was never asked to pass them, so "
+                   f"they are in no column.")
         out.append("")
     return out
 
@@ -179,10 +181,10 @@ def render(config: dict, by_suite: dict[str, list[dict]]) -> str:
                f"[`{pinned['sha'][:7]}`]({pinned['repository']}/tree/{pinned['sha']}).")
     out += ["", f"> {COMPLETE} Complete · {PARTIAL} Partial · {MISSING} No spec test runner yet · "
                 f"{NEVER} Will not implement", ""]
-    out += ["**Coverage** is passed ÷ total: how much of the specification this driver covers. "
-            "**Conformance** is passed ÷ (passed + failed): of the tests it actually attempts, how "
-            "many it gets right. A suite can conform completely and still cover little, which is "
-            "what an unimplemented option looks like.", ""]
+    out += ["**Coverage** is passed ÷ total. It says how much of the specification this driver "
+            "covers. **Conformance** is passed ÷ (passed + failed). It says how much of what the "
+            "driver attempts it gets right. A suite can conform completely and still cover little, "
+            "which is what an unimplemented option looks like.", ""]
     out += ["| Driver layer | Specification suite | Status | Passed | Failed | Skipped | Total | Coverage | Conformance |",
             "|---|---|:---:|---:|---:|---:|---:|---:|---:|"]
 

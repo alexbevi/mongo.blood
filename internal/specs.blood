@@ -14,7 +14,7 @@ pub const SUBMODULE: str = "specs/upstream"
 /// Tests that read fixtures do nothing when this is `.None`.
 pub fn root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("MONGODB_SPECS") is .Some(path) { return .Some(path) }
-    // An unreadable path is the same as an absent one here: the tests just do nothing.
+    // An unreadable path counts as an absent one here, and the tests then do nothing.
     let fetched = std.sys.Fs.exists("${SUBMODULE}/source") catch { std.sys.IoError => false }
     if fetched { .Some(SUBMODULE) } else { .None }
 }
@@ -34,7 +34,7 @@ pub struct Suite {
     /// `supported`, `partial`, `not-implemented` or `wont-implement`.
     pub status: str,
     /// The fewest tests that must pass on MongoDB 7.0 and newer, which catches a suite
-    /// that is being skipped by mistake.
+    /// that stops running by mistake.
     pub min_passed: u64,
     pub reason: str,
 }
@@ -113,8 +113,8 @@ pub fn ledger_dir() -> Option<str> needs { std.sys.Env } { std.sys.Env.var("MONG
 
 /// Records one run's measurements as JSON under `MONGO_SPEC_LEDGER`, named `name.json`.
 ///
-/// Nothing is written when `MONGO_SPEC_LEDGER` isn't set, so an ordinary `blood test` leaves no
-/// files behind. The ledger holds counts only; what each suite is called and which layer it
+/// With `MONGO_SPEC_LEDGER` unset this writes nothing, so an ordinary `blood test` leaves no
+/// files behind. The ledger holds counts only. What each suite is called and which layer it
 /// belongs to stays in `specs/config.json`.
 pub fn write_ledger(name: str, report: bson.Document) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let .Some(dir) = ledger_dir() else { return }

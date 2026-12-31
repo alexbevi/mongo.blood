@@ -1,8 +1,8 @@
 /// Runs MongoDB's shared driver tests (unified test format) against a replica set.
 ///
-/// The test files are licensed separately and come from the `specs/upstream` submodule: run
-/// `git submodule update --init specs/upstream`. Set `MONGO_TEST_SHARED_URL` to a disposable replica
-/// set with `enableTestCommands=1`. The tests drop collections, end sessions and set fail points.
+/// The test files are licensed separately and come from the `specs/upstream` submodule, which
+/// `git submodule update --init specs/upstream` fetches. Set `MONGO_TEST_SHARED_URL` to a disposable
+/// replica set with `enableTestCommands=1`. The tests drop collections, end sessions and set fail points.
 namespace mongo.tests
 
 // Command events
@@ -979,7 +979,7 @@ priv fn tally_doc(counts: Map<str, u64>) -> bson.Document {
     d
 }
 
-/// What a suite scored, for `specs/results`. Counts only: the suite's name and layer stay in
+/// What a suite scored, for `specs/results`. Counts only. The suite's name and layer stay in
 /// `specs/config.json`, so the two never disagree.
 priv fn ledger_of(suite: mongo.internal.specs.Suite, sha: str, version: str, score: Score) -> bson.Document {
     bson.doc()
@@ -1037,7 +1037,7 @@ priv fn require_test_server(runner: mongo.Client) needs { mongo.Io } fails { mon
     if !allowed { fail .Config("the shared tests drop collections, so they need a disposable server with enableTestCommands=1") }
 }
 
-/// Suites come from `specs/config.json` and run one at a time, because fail points affect the whole server.
+/// Suites come from `specs/config.json`, and run one at a time because fail points affect the whole server.
 priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.Env } fails { mongo.Error, std.sys.IoError, std.Malformed, bson.Error } {
     let runner = mongo.Client.connect(url_with(url, bson.doc().with("w", "majority")))?
     defer runner.close()

@@ -49,7 +49,7 @@ def save_config(config: dict) -> None:
 
 
 def gitlink_sha() -> str:
-    """The revision the submodule is actually checked out at."""
+    """The revision the submodule is checked out at."""
     if not (SUBMODULE / ".git").exists():
         sys.exit(f"{SUBMODULE} is not checked out; run: git submodule update --init")
     return run(["git", "rev-parse", "HEAD"], cwd=SUBMODULE)
@@ -62,7 +62,7 @@ def spec_suite(path: str) -> str:
 
 
 def churn(current: str, target: str) -> tuple[dict, list[str], list[str]]:
-    """Fixture and prose changes between two revisions, bucketed by specification."""
+    """Fixture and prose changes between two revisions, grouped by specification."""
     raw = run(["git", "diff", "--name-status", f"{current}..{target}", "--", "source/"], cwd=SUBMODULE)
     by_suite: dict[str, dict[str, int]] = {}
     added_fixtures: list[str] = []
@@ -110,7 +110,7 @@ def report_churn(config: dict, current: str, target: str) -> None:
                 parts.append(f"{label} +{a} -{d} ~{m}")
         print(f"  {suite.ljust(width)}  {', '.join(parts)}")
 
-    # What the bump would mean for rules this repository has written down.
+    # What the bump would mean for the rules this repository declares.
     stale = [(sec, suite, name) for sec, suite, name in declared_files(config)
              if any(r.endswith("/" + name) for r in removed)]
     if stale:
@@ -125,7 +125,7 @@ def report_churn(config: dict, current: str, target: str) -> None:
         for path in landing[:40]:
             print(f"  {path}")
         if len(landing) > 40:
-            print(f"  … and {len(landing) - 40} more")
+            print(f"  and {len(landing) - 40} more")
 
 
 def describe_range(current: str, target: str) -> None:
@@ -160,7 +160,7 @@ def resolve_target(config: dict, sha: str | None) -> str:
     if sha:
         return run(["git", "rev-parse", f"{sha}^{{commit}}"], cwd=SUBMODULE)
     branch = config["specifications"].get("branch", "master")
-    print(f"Fetching {branch} from upstream…")
+    print(f"Fetching {branch} from upstream.")
     run(["git", "fetch", "origin", branch], cwd=SUBMODULE)
     return run(["git", "rev-parse", "FETCH_HEAD"], cwd=SUBMODULE)
 
@@ -189,7 +189,7 @@ def cmd_sync(config: dict, sha: str | None) -> int:
     config["specifications"]["synced"] = datetime.date.today().isoformat()
     save_config(config)
     print(f"\nMoved specs/upstream to {target} and recorded it in specs/config.json.")
-    print("Review, then: git add specs/config.json specs/upstream && git commit")
+    print("Review the change, then run: git add specs/config.json specs/upstream && git commit")
     return 0
 
 
