@@ -144,6 +144,20 @@ test "login picks the strongest mechanism the server offers and never sends the 
     }
 }
 
+/// MongoDB's handshake specification requires that a mechanism the driver doesn't know is
+/// ignored rather than refused, so a future server can offer one without breaking old drivers.
+test "a mechanism the driver has never heard of is ignored, not refused" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
+        let odd = hello_reply().with("saslSupportedMechs", bson.array(["MONGODB-OIDC-9000", "SCRAM-SHA-256"]))
+        let refused = bson.doc().with("ok", 0i32).with("code", 18i32).with("codeName", "AuthenticationFailed").with("errmsg", "Authentication failed for user ada.")
+        let (said, sent) = login_with(odd, [refused])?
+        // The login still runs and fails on the password, not on the unknown name.
+        assert said == "MongoDB login failed: authentication refused (code 18)"
+        // The unknown name is skipped without disturbing which known mechanism wins.
+        assert sent[1].get<str>("mechanism")? == "SCRAM-SHA-256"
+    }
+}
+
 test "before login, a huge reply is refused" {
     provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, tls.Disabled } {
         let big = hello_reply().with("padding", "x".repeat(1_100_000))
