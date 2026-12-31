@@ -82,12 +82,25 @@ you already have:
 python3 .github/scripts/spec_table.py
 ```
 
-The rate counts strictly: a test skipped because it needs an unsupported operation or option
-counts against its suite, and so does a deliberate deviation, because both are specification
-behaviour the driver doesn't cover. Only two things stay out of the denominator, since the
-driver was never asked to pass them: fixtures gated to another server version by
-`runOnRequirements`, and tests turned off here. The table's footnote breaks the rest down by
-suite and by reason.
+Each suite breaks into three buckets that add up to its total:
+
+| Bucket | What it is |
+|---|---|
+| Passed | The driver ran the test and matched the specification. |
+| Failed | It ran and didn't. A `†` marks failures that are deliberate deviations. |
+| Skipped | It never ran, because it needs an operation or option the driver doesn't support, or because `disabled` turns it off. |
+
+Fixtures gated to another server version by `runOnRequirements` sit outside all three: the
+driver was never asked to pass them, so they are in no column.
+
+Two percentages come out of that, because one number can't answer both questions:
+
+- **Coverage** is passed ÷ total — how much of the specification the driver covers.
+- **Conformance** is passed ÷ (passed + failed) — of what it attempts, how much it gets right.
+
+A suite can conform completely and still cover little, which is what an unimplemented option
+looks like. Authentication reads 26.1% coverage at 100.0% conformance: everything it attempts
+is correct, and it attempts a quarter of the specification.
 
 ## Which revision is pinned
 

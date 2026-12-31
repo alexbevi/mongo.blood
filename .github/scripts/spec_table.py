@@ -40,52 +40,93 @@ def load_ledgers(directory: pathlib.Path) -> dict[str, list[dict]]:
     return by_suite
 
 
-def score(entries: list[dict]) -> tuple[int, int]:
-    """(ran, passed) across one suite's ledger entries.
+class Counts:
+    """One suite's tests, in four buckets that add up to `total`.
 
-    A test the driver skipped because it needs an unsupported operation or option counts
-    against the rate: it is part of the specification that this driver doesn't cover. So does
-    a deliberate deviation. Only two things are left out of the denominator, because the
-    driver was never asked to pass them: fixtures gated to another server version by
-    `runOnRequirements`, and tests turned off in `specs/config.json`.
+    `passed`, `failed` and `skipped` partition everything the driver was asked to do.
+    `by_design` is the part of `failed` that comes from a deliberate deviation rather than a
+    defect, and `elsewhere` is outside the four buckets entirely: those fixtures are gated to
+    another server version by `runOnRequirements`, so the driver was never asked to pass them.
     """
-    ran = passed = 0
-    for e in entries:
-        if e.get("runner") == "unified":
-            differences = sum(e.get("differences", {}).values())
-            skipped = sum(e.get("skipped", {}).values())
-            passed += e["passed"]
-            ran += e["passed"] + e["failed"] + differences + skipped
+
+    def __init__(self) -> None:
+        self.passed = self.failed = self.skipped = self.by_design = self.elsewhere = 0
+
+    def add(self, entry: dict) -> None:
+        if entry.get("runner") == "unified":
+            by_design = sum(entry.get("differences", {}).values())
+            self.passed += entry["passed"]
+            self.failed += entry["failed"] + by_design
+            self.by_design += by_design
+            # A test needing an unsupported operation, and one turned off in the config, are
+            # both specification behaviour this driver doesn't cover.
+            self.skipped += sum(entry.get("skipped", {}).values()) + sum(entry.get("disabled", {}).values())
+            self.elsewhere += entry.get("elsewhere", 0)
         else:
-            passed += e.get("cases", 0) - e.get("unsupported", 0) - e.get("failed", 0)
-            ran += e.get("cases", 0)
-    return ran, passed
+            self.passed += entry.get("cases", 0) - entry.get("unsupported", 0) - entry.get("failed", 0)
+            self.failed += entry.get("failed", 0)
+            self.skipped += entry.get("unsupported", 0)
+
+    def merge(self, other: "Counts") -> None:
+        for field in ("passed", "failed", "skipped", "by_design", "elsewhere"):
+            setattr(self, field, getattr(self, field) + getattr(other, field))
+
+    @property
+    def total(self) -> int:
+        return self.passed + self.failed + self.skipped
+
+    @property
+    def ran(self) -> int:
+        """Tests the driver actually attempted."""
+        return self.passed + self.failed
+
+    @property
+    def coverage(self) -> float | None:
+        """How much of the specification the driver covers."""
+        return 100.0 * self.passed / self.total if self.total else None
+
+    @property
+    def conformance(self) -> float | None:
+        """Of what it attempts, how much it gets right."""
+        return 100.0 * self.passed / self.ran if self.ran else None
 
 
-def render_row(suite: dict, entries: list[dict]) -> tuple[str, str, str, int, int]:
-    """(title, marker, rate, ran, passed) for one suite."""
+def counts_of(entries: list[dict]) -> Counts:
+    c = Counts()
+    for e in entries:
+        c.add(e)
+    return c
+
+
+def pct(value: float | None) -> str:
+    return "—" if value is None else f"{value:.1f}%"
+
+
+def render_row(layer: str, suite: dict, entries: list[dict]) -> tuple[str, Counts | None]:
+    """One table row, and the counts it contributes to the totals."""
+    title = suite["title"]
     if suite["status"] == "wont-implement":
-        return suite["title"], NEVER, "N/A", 0, 0
-    if not entries:
-        return suite["title"], MISSING, "—", 0, 0
-    ran, passed = score(entries)
-    if ran == 0:
-        return suite["title"], MISSING, "—", 0, 0
-    rate = 100.0 * passed / ran
-    marker = COMPLETE if passed == ran else PARTIAL
-    return suite["title"], marker, f"{rate:.1f}%", ran, passed
+        return f"| {layer} | {title} | {NEVER} | | | | | | |", None
+    counts = counts_of(entries)
+    if not entries or counts.total == 0:
+        return f"| {layer} | {title} | {MISSING} | | | | | | |", None
+    marker = COMPLETE if counts.passed == counts.total else PARTIAL
+    # A failure count made entirely of deliberate deviations is marked, not hidden.
+    failed = f"{counts.failed}†" if counts.by_design else str(counts.failed)
+    return (f"| {layer} | {title} | {marker} | {counts.passed} | {failed} | {counts.skipped} | "
+            f"{counts.total} | {pct(counts.coverage)} | {pct(counts.conformance)} |"), counts
 
 
 def breakdown(counts: dict[str, int]) -> str:
     return ", ".join(f"{t} ({n})" for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
-def notes(config: dict, by_suite: dict[str, list[dict]]) -> list[str]:
-    """What the rates are made of: first what they leave out, then where the gap comes from."""
+def notes(config: dict, by_suite: dict[str, list[dict]], totals: "Counts") -> list[str]:
+    """Where the skipped column comes from, and what sits outside the four buckets."""
+    skipped: dict[str, int] = {}
+    by_design: dict[str, int] = {}
     elsewhere: dict[str, int] = {}
     disabled: dict[str, int] = {}
-    skipped: dict[str, int] = {}
-    differences: dict[str, int] = {}
     reasons: dict[str, int] = {}
     for suite in config["suites"]:
         title = suite["title"]
@@ -94,68 +135,77 @@ def notes(config: dict, by_suite: dict[str, list[dict]]) -> list[str]:
                 if n:
                     where[title] = where.get(title, 0) + n
             if e.get("runner") == "unified":
+                off = sum(e.get("disabled", {}).values())
+                add(skipped, sum(e.get("skipped", {}).values()) + off)
+                add(disabled, off)
+                add(by_design, sum(e.get("differences", {}).values()))
                 add(elsewhere, e.get("elsewhere", 0))
-                add(disabled, sum(e.get("disabled", {}).values()))
-                add(skipped, sum(e.get("skipped", {}).values()))
-                add(differences, sum(e.get("differences", {}).values()))
                 for why, n in e.get("skipped", {}).items():
                     reasons[why] = reasons.get(why, 0) + n
             else:
                 add(skipped, e.get("unsupported", 0))
 
     out = []
-    if elsewhere or disabled:
-        out.append("**Left out of the rates.** The driver was never asked to pass these.")
-        out.append("")
-        if elsewhere:
-            out.append(f"- {sum(elsewhere.values())} fixtures gated to another server version by "
-                       f"`runOnRequirements`: {breakdown(elsewhere)}.")
-        if disabled:
-            out.append(f"- {sum(disabled.values())} tests turned off in `specs/config.json`: "
-                       f"{breakdown(disabled)}.")
-        out.append("")
-    if skipped or differences:
-        out.append("**What the gap is made of.** These count against the rates, because they are "
-                   "specification behaviour this driver doesn't cover.")
-        out.append("")
-        if skipped:
-            out.append(f"- {sum(skipped.values())} tests need an operation or option that isn't "
-                       f"supported: {breakdown(skipped)}.")
-        if differences:
-            out.append(f"- {sum(differences.values())} tests fail by design, where this driver "
-                       f"deliberately differs: {breakdown(differences)}.")
+    if skipped:
+        out.append(f"**Skipped ({totals.skipped}).** Tests the driver didn't attempt, because they "
+                   f"need an operation or option it doesn't support: {breakdown(skipped)}.")
         if reasons:
             top = sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
-            out.append("")
-            out.append(f"Most common reasons: {', '.join(f'{w} ({n})' for w, n in top)}.")
+            out += ["", f"Most common reasons: {', '.join(f'{w} ({n})' for w, n in top)}."]
+        if disabled:
+            out += ["", f"Of those, {sum(disabled.values())} are turned off explicitly in "
+                        f"`specs/config.json`: {breakdown(disabled)}."]
+        out.append("")
+    if by_design:
+        out.append(f"**Failed by design ({totals.by_design}).** Where this driver deliberately differs "
+                   f"from MongoDB's own: {breakdown(by_design)}. Each one declares the failure it "
+                   f"expects, so any other failure is still reported as a regression.")
+        out.append("")
+    if elsewhere:
+        out.append(f"**Outside the totals ({totals.elsewhere}).** Fixtures gated to another server "
+                   f"version by `runOnRequirements`, against MongoDB "
+                   f"{next(iter(e.get('server_version', '?') for es in by_suite.values() for e in es if e.get('server_version')), '?')}: "
+                   f"{breakdown(elsewhere)}. The driver was never asked to pass them, so they are in "
+                   f"no column.")
+        out.append("")
     return out
 
 
 def render(config: dict, by_suite: dict[str, list[dict]]) -> str:
-    suites = {s["id"]: s for s in config["suites"]}
+    pinned = config["specifications"]
     out = ["## MongoDB drivers specification compatibility", ""]
     out.append("The [driver specifications](https://github.com/mongodb/specifications) cover behaviour "
                "shared across MongoDB drivers. This table is generated from the pinned revision "
-               f"[`{config['specifications']['sha'][:7]}`]"
-               f"({config['specifications']['repository']}/tree/{config['specifications']['sha']}).")
+               f"[`{pinned['sha'][:7]}`]({pinned['repository']}/tree/{pinned['sha']}).")
     out += ["", f"> {COMPLETE} Complete · {PARTIAL} Partial · {MISSING} No spec test runner yet · "
                 f"{NEVER} Will not implement", ""]
-    out += ["| Driver layer | Specification suite | Status | Pass rate |", "|---|---|---|---:|"]
+    out += ["**Coverage** is passed ÷ total: how much of the specification this driver covers. "
+            "**Conformance** is passed ÷ (passed + failed): of the tests it actually attempts, how "
+            "many it gets right. A suite can conform completely and still cover little, which is "
+            "what an unimplemented option looks like.", ""]
+    out += ["| Driver layer | Specification suite | Status | Passed | Failed | Skipped | Total | Coverage | Conformance |",
+            "|---|---|:---:|---:|---:|---:|---:|---:|---:|"]
 
-    total_ran = total_passed = 0
+    totals = Counts()
     for layer in LAYERS:
         rows = [s for s in config["suites"] if s["layer"] == layer]
         for i, suite in enumerate(rows):
-            title, marker, rate, ran, passed = render_row(suite, by_suite.get(suite["id"], []))
-            total_ran += ran
-            total_passed += passed
-            out.append(f"| {layer if i == 0 else ''} | {title} | {marker} | {rate} |")
-    total = f"{100.0 * total_passed / total_ran:.1f}%" if total_ran else "—"
-    out.append(f"| | **Total** | | **{total}** |")
+            line, counts = render_row(layer if i == 0 else "", suite, by_suite.get(suite["id"], []))
+            out.append(line)
+            if counts:
+                totals.merge(counts)
+    failed = f"{totals.failed}†" if totals.by_design else str(totals.failed)
+    out.append(f"| | **Total** | | **{totals.passed}** | **{failed}** | **{totals.skipped}** | "
+               f"**{totals.total}** | **{pct(totals.coverage)}** | **{pct(totals.conformance)}** |")
 
-    detail = notes(config, by_suite)
+    if totals.by_design:
+        where = ("All" if totals.by_design == totals.failed
+                 else f"{totals.by_design} of the {totals.failed}")
+        out += ["", f"† {where} failures are deliberate deviations declared in `specs/config.json`, "
+                    "not defects. Any other failure is a regression and fails the build."]
+    detail = notes(config, by_suite, totals)
     if detail:
-        out += ["", "<details>", "<summary>How the pass rates are counted</summary>", ""] + detail + ["</details>"]
+        out += ["", "<details>", "<summary>How the counts are made up</summary>", ""] + detail + ["</details>"]
     out += ["", "BSON conformance lives in the [bson.blood](https://github.com/infinitytmbots/bson.blood) "
                 "package, so the BSON specifications aren't listed here."]
     return "\n".join(out) + "\n"
