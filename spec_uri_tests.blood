@@ -5,44 +5,6 @@
 /// Without the fixtures, these tests do nothing.
 namespace mongo.tests
 
-/// Results of a spec run. Cases that need something this package says it doesn't support are
-/// counted, never silently passed.
-priv struct Tally {
-    priv cases: u64 = 0,
-    priv unsupported: Vec<str> = [],
-    priv failures: Vec<str> = [],
-}
-
-priv fn check(mut t: Tally, name: str, what: str, ok: bool) {
-    if !ok { t.failures.push("${name}: ${what}") }
-}
-
-priv fn report(t: Tally, suite: str, what: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
-    for line in t.failures { let _ = dbg(line.clone()) }
-    let _ = dbg("${what}: ${t.cases} cases, ${t.unsupported.len()} need unsupported features, ${t.failures.len()} failures")
-    write_ledger(std.text.replace(what, " ", "-"), bson.doc()
-        .with("suite", suite)
-        .with("runner", "legacy")
-        .with("cases", t.cases.to_i64())
-        .with("unsupported", t.unsupported.len().to_i64())
-        .with("failed", t.failures.len().to_i64()))?
-}
-
-priv fn text_of(v: std.json.Value, key: str) -> str {
-    let .Some(found) = v.get_view(key) else { return "" }
-    found.as_str() ?? ""
-}
-
-priv fn flag_of(v: std.json.Value, key: str) -> bool {
-    let .Some(found) = v.get_view(key) else { return false }
-    found.as_bool() ?? false
-}
-
-priv fn items_of(v: std.json.Value, key: str) -> Vec<std.json.Value> {
-    let .Some(list) = v.get_view(key) else { return [] }
-    [item.to_owned() for i in 0..list.len() if list.at_view(i) is .Some(item)]
-}
-
 /// Every test case in the JSON files of a folder of the specifications.
 priv fn spec_cases(root: str, folder: str) -> Vec<(str, std.json.Value)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let dir = "${root}/source/${folder}"

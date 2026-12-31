@@ -1,14 +1,6 @@
 /// MongoDB's official server discovery and server selection tests (needs the specs submodule).
 namespace mongo.tests
 
-/// The JSON object as a BSON document, so tests can feed it in as a server's reply.
-priv fn as_document(v: std.json.Value) -> bson.Document from {} { bson.Document.from_json(v.encode()) ?? bson.doc() }
-
-priv fn sub(v: std.json.Value, key: str) -> std.json.Value from {} {
-    let .Some(found) = v.get_view(key) else { return .Null }
-    found.to_owned()
-}
-
 /// `(file name, whole file)` for every JSON file under a folder of the specifications.
 priv fn spec_files(root: str, folder: str) -> Vec<(str, std.json.Value)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let out: Vec<(str, std.json.Value)> = []

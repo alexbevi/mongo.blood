@@ -1,10 +1,16 @@
-/// Finds MongoDB's specification fixtures and reads `specs/config.json`.
+/// What every spec runner in this package shares: where the fixtures are, what
+/// `specs/config.json` declares, how results are tallied, and where they are recorded.
 ///
 /// The fixtures live in a git submodule at `specs/upstream`, pinned to the revision
 /// `specs/config.json` records. They are licensed separately from this package.
 ///
-/// This is test support, so everything here is `priv`: reading `MONGODB_SPECS` needs `.Env`,
-/// which `test_caps` grants and the library's own `caps` deliberately don't.
+/// This is test support, never library code: reading `MONGODB_SPECS` needs `.Env`, which
+/// `test_caps` grants and the library's own `caps` deliberately don't, so a module here would
+/// break every consumer that only grants the library's.
+///
+/// `priv` reaches across files of the same namespace, so the runners in `spec_uri_tests.blood`
+/// and `spec_topology_tests.blood` use all of this directly. The three `pub` items are for
+/// `spec_srv_tests.blood`, which has to declare `namespace mongo` to reach `resolve_srv`.
 namespace mongo.tests
 
 /// The pinned submodule, relative to the package root.
@@ -15,7 +21,7 @@ priv const SUBMODULE: str = "specs/upstream"
 /// `MONGODB_SPECS` wins, so a checkout of your own overrides the submodule. Otherwise the
 /// submodule is used once it has been fetched with `git submodule update --init specs/upstream`.
 /// Tests that read fixtures do nothing when this is `.None`.
-priv fn specs_root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+pub fn specs_root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("MONGODB_SPECS") is .Some(path) { return .Some(path) }
     // An unreadable path counts as an absent one here, and the tests then do nothing.
     let fetched = std.sys.Fs.exists("${SUBMODULE}/source") catch { std.sys.IoError => false }
@@ -125,12 +131,63 @@ priv fn ledger_dir() -> Option<str> needs { std.sys.Env } { std.sys.Env.var("MON
 /// With `MONGO_SPEC_LEDGER` unset this writes nothing, so an ordinary `blood test` leaves no
 /// files behind. The ledger holds counts only. What each suite is called and which layer it
 /// belongs to stays in `specs/config.json`.
-priv fn write_ledger(name: str, report: bson.Document) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+pub fn write_ledger(name: str, report: bson.Document) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let .Some(dir) = ledger_dir() else { return }
     std.sys.Fs.make_dir_all(dir)?
     let out = std.bytes.Bytes.new()
     out.push_str(report.to_json())
     std.sys.Fs.write("${dir}/${name}.json", out.into_vec())?
+}
+
+// Reading the fixtures
+
+pub fn text_of(v: std.json.Value, key: str) -> str from {} {
+    let .Some(found) = v.get_view(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+priv fn flag_of(v: std.json.Value, key: str) -> bool {
+    let .Some(found) = v.get_view(key) else { return false }
+    found.as_bool() ?? false
+}
+
+priv fn items_of(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let .Some(list) = v.get_view(key) else { return [] }
+    [item.to_owned() for i in 0..list.len() if list.at_view(i) is .Some(item)]
+}
+
+priv fn sub(v: std.json.Value, key: str) -> std.json.Value from {} {
+    let .Some(found) = v.get_view(key) else { return .Null }
+    found.to_owned()
+}
+
+/// The JSON object as a BSON document, so tests can feed it in as a server's reply.
+priv fn as_document(v: std.json.Value) -> bson.Document from {} { bson.Document.from_json(v.encode()) ?? bson.doc() }
+
+// Counting the results
+
+/// Results of a spec run. Cases that need something this package says it doesn't support are
+/// counted, never silently passed.
+priv struct Tally {
+    priv cases: u64 = 0,
+    priv unsupported: Vec<str> = [],
+    priv failures: Vec<str> = [],
+}
+
+priv fn check(mut t: Tally, name: str, what: str, ok: bool) {
+    if !ok { t.failures.push("${name}: ${what}") }
+}
+
+/// Prints one legacy runner's result and records it under `MONGO_SPEC_LEDGER`.
+priv fn report(t: Tally, suite: str, what: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    for line in t.failures { let _ = dbg(line.clone()) }
+    let _ = dbg("${what}: ${t.cases} cases, ${t.unsupported.len()} need unsupported features, ${t.failures.len()} failures")
+    write_ledger(std.text.replace(what, " ", "-"), bson.doc()
+        .with("suite", suite)
+        .with("runner", "legacy")
+        .with("cases", t.cases.to_i64())
+        .with("unsupported", t.unsupported.len().to_i64())
+        .with("failed", t.failures.len().to_i64()))?
 }
 
 test "specs/config.json is well formed" {
