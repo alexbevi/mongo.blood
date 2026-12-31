@@ -1,6 +1,7 @@
 /// MongoDB's official `mongodb+srv://` tests, on MongoDB's public test records.
 ///
-/// They ask real name servers, so they run only with both `MONGODB_SPECS` and `MONGO_TEST_DNS` set.
+/// They ask real name servers, so they need `MONGO_TEST_DNS` set as well as the fixtures from
+/// the `specs/upstream` submodule.
 namespace mongo
 
 /// The configuration after the DNS lookups, or the reason it was refused.
@@ -25,9 +26,9 @@ priv fn srv_case(name: str, case: std.json.Value) -> str needs { Io } {
 
 priv fn text_in(v: std.json.Value, key: str) -> str from {} { if v.get_view(key) is .Some(found) { found.as_str() ?? "" } else { "" } }
 
-test "official SRV tests (set MONGODB_SPECS and MONGO_TEST_DNS to run)" {
+test "official SRV tests (set MONGO_TEST_DNS to run)" {
     provide { std.sys.Host, tls.Unaudited } {
-        let (root, dns_on) = (std.sys.Env.var("MONGODB_SPECS"), std.sys.Env.var("MONGO_TEST_DNS"))
+        let (root, dns_on) = (mongo.internal.specs.root(), std.sys.Env.var("MONGO_TEST_DNS"))
         let failures: Vec<str> = []
         let (cases, unsupported): (u64, u64) = (0, 0)
         if root is .Some(path) && dns_on is .Some(_) {
@@ -48,9 +49,9 @@ test "official SRV tests (set MONGODB_SPECS and MONGO_TEST_DNS to run)" {
     }
 }
 
-test "official SRV host name tests (set MONGODB_SPECS to run)" {
+test "official SRV host name tests (needs the specs submodule)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let root = std.sys.Env.var("MONGODB_SPECS")
+        let root = mongo.internal.specs.root()
         let failures: Vec<str> = []
         let cases: u64 = 0
         if root is .Some(path) {

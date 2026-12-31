@@ -8,3 +8,4 @@
 *.obj
 /docs/_site/
 /docs/.jekyll-cache/
+/specs/results/

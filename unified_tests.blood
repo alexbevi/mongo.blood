@@ -1,8 +1,8 @@
 /// Runs MongoDB's shared driver tests (unified test format) against a replica set.
 ///
-/// The test files are licensed separately and aren't included. Clone https://github.com/mongodb/specifications, then set
-/// `MONGODB_SPECS` to its path and `MONGO_TEST_SHARED_URL` to a disposable replica set with `enableTestCommands=1`.
-/// The tests drop collections, end sessions and set fail points.
+/// The test files are licensed separately and come from the `specs/upstream` submodule: run
+/// `git submodule update --init specs/upstream`. Set `MONGO_TEST_SHARED_URL` to a disposable replica
+/// set with `enableTestCommands=1`. The tests drop collections, end sessions and set fail points.
 namespace mongo.tests
 
 // Command events
@@ -1042,9 +1042,9 @@ priv fn run_shared_tests(url: str, root: str) -> u64 needs { mongo.Io, std.sys.E
 }
 
 /// `MONGO_TEST_ONLY` limits the run to tests whose file name or description contains it.
-test "MongoDB's shared driver tests (set MONGODB_SPECS and MONGO_TEST_SHARED_URL to run)" {
+test "MongoDB's shared driver tests (set MONGO_TEST_SHARED_URL to run)" {
     provide { std.sys.Host, tls.Unaudited } {
-        let (url, root) = (std.sys.Env.var("MONGO_TEST_SHARED_URL"), std.sys.Env.var("MONGODB_SPECS"))
+        let (url, root) = (std.sys.Env.var("MONGO_TEST_SHARED_URL"), mongo.internal.specs.root())
         assert url is .None || root is .Some(_)
         let failed = if url is .Some(server) && root is .Some(path) {
             run_shared_tests(server, path) catch {

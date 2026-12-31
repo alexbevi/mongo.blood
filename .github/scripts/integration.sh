@@ -13,6 +13,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The fixtures come from the pinned submodule unless MONGODB_SPECS overrides it.
+specs_root() {
+    echo "${MONGODB_SPECS:-specs/upstream}"
+}
+
 # Wait for each prerequisite to succeed, including the actual election.
 until_ready() {
     for ((i=0; i<60; i++)); do
@@ -35,7 +40,7 @@ case "${1:-}" in
         mongo_eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:37198"}]})'
         until_ready mongo_eval 'if (!db.hello().isWritablePrimary || !db.adminCommand({getParameter:1,enableTestCommands:1}).enableTestCommands) quit(1)'
         if [[ "$1" == shared ]]; then
-            test -d "$MONGODB_SPECS/source/crud/tests"
+            test -d "$(specs_root)/source/crud/tests"
             MONGO_TEST_SHARED_URL="mongodb://127.0.0.1:$port/?replicaSet=rs0" blood test --timeout 600 -k 'shared driver tests' --show-output
             exit
         fi

@@ -1,4 +1,4 @@
-/// MongoDB's official server discovery and server selection tests (set MONGODB_SPECS to run).
+/// MongoDB's official server discovery and server selection tests (needs the specs submodule).
 namespace mongo.tests
 
 /// The JSON object as a BSON document, so tests can feed it in as a server's reply.
@@ -100,10 +100,10 @@ priv fn check_discovery(mut t: Tally, name: str, file: std.json.Value) fails { m
     }
 }
 
-test "official server discovery tests (set MONGODB_SPECS to run)" {
+test "official server discovery tests (needs the specs submodule)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
-        let root = std.sys.Env.var("MONGODB_SPECS")
+        let root = mongo.internal.specs.root()
         if root is .Some(path) {
             for folder in ["single", "rs", "sharded", "load-balanced", "errors"] {
                 for (name, file) in spec_files(path, "server-discovery-and-monitoring/tests/${folder}")? {
@@ -184,10 +184,10 @@ priv fn picked(topology: mongo.internal.topology.Topology, indexes: Vec<u64>) ->
     out
 }
 
-test "official server selection tests (set MONGODB_SPECS to run)" {
+test "official server selection tests (needs the specs submodule)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
-        let root = std.sys.Env.var("MONGODB_SPECS")
+        let root = mongo.internal.specs.root()
         if root is .Some(path) {
             for (name, file) in spec_files(path, "server-selection/tests/server_selection")? {
                 check_selection(mut t, "${text_of(sub(file, "topology_description"), "type")} ${text_of(file, "operation")} ${name}", file)?

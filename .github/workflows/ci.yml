@@ -23,24 +23,19 @@ jobs:
     env:
       BLOOD_NO_VERDICT_CACHE: '1'
       MONGO_VERSION: ${{ matrix.mongo }}
-      MONGODB_SPECS: ${{ github.workspace }}/.mongodb-specs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true
+      # The submodule must sit at the revision specs/config.json declares.
+      - run: python3 .github/scripts/sync_specs.py --check
       - name: Install Blood
         run: |
           version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
           curl -fsSLo "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
           BLOOD_VERSION="$version" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - name: Check out MongoDB specifications
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: mongodb/specifications
-          ref: 49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d
-          path: .mongodb-specs
-          persist-credentials: false
       - run: blood pkg lock
       - name: Docs, lint and tests without a server
         if: ${{ !matrix.mongo }}
@@ -48,7 +43,7 @@ jobs:
           python3 .github/scripts/api_docs.py --check
           blood check
           blood lint *.blood internal/*.blood
-          test -d "$MONGODB_SPECS/source/uri-options/tests"
+          test -d specs/upstream/source/uri-options/tests
           blood test --show-output
           blood test --asan conn_tests.blood wire_tests.blood dns_tests.blood scram_tests.blood command_tests.blood uri_tests.blood topology_tests.blood
           MONGO_TEST_DNS=1 blood test --timeout 100 -k 'official SRV' --show-output

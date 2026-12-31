@@ -1,0 +1,9 @@
+{
+  "specifications": {
+    "repository": "https://github.com/mongodb/specifications",
+    "branch": "master",
+    "sha": "49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d",
+    "committed": "2026-12-08",
+    "synced": "2026-12-31"
+  }
+}

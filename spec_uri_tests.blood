@@ -1,8 +1,8 @@
 /// MongoDB's official connection string tests.
 ///
-/// They have their own license, so they aren't part of this package. To run them, clone
-/// https://github.com/mongodb/specifications and set `MONGODB_SPECS` to the clone's path. Without
-/// that, these tests do nothing.
+/// They have their own license, so they aren't part of this package. They come from the
+/// `specs/upstream` submodule: run `git submodule update --init specs/upstream`. Without the
+/// fixtures, these tests do nothing.
 namespace mongo.tests
 
 /// Results of a spec run. Cases that need something this package says it doesn't support are
@@ -124,10 +124,10 @@ priv fn check_case(mut t: Tally, name: str, case: std.json.Value) {
     }
 }
 
-test "official connection string tests (set MONGODB_SPECS to run)" {
+test "official connection string tests (needs the specs submodule)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
-        let root = std.sys.Env.var("MONGODB_SPECS")
+        let root = mongo.internal.specs.root()
         if root is .Some(path) {
             for (name, case) in spec_cases(path, "connection-string/tests")? {
                 if !name.starts_with("credential-disclosure") { check_case(mut t, name, case) }
@@ -140,10 +140,10 @@ test "official connection string tests (set MONGODB_SPECS to run)" {
     }
 }
 
-test "official credential disclosure tests (set MONGODB_SPECS to run)" {
+test "official credential disclosure tests (needs the specs submodule)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
-        let root = std.sys.Env.var("MONGODB_SPECS")
+        let root = mongo.internal.specs.root()
         if root is .Some(path) {
             for (name, case) in spec_cases(path, "connection-string/tests")? {
                 if !name.starts_with("credential-disclosure") { continue }
@@ -172,10 +172,10 @@ priv fn concern_json(want: std.json.Value) -> bson.Document from {} {
     out
 }
 
-test "official concern and login tests (set MONGODB_SPECS to run)" {
+test "official concern and login tests (needs the specs submodule)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
         let t = Tally {}
-        let root = std.sys.Env.var("MONGODB_SPECS")
+        let root = mongo.internal.specs.root()
         if root is .Some(path) {
             for (name, case) in spec_cases(path, "read-write-concern/tests/connection-string")? {
                 t.cases += 1

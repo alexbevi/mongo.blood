@@ -1,0 +1,20 @@
+/// Finds MongoDB's specification fixtures.
+///
+/// The fixtures live in a git submodule at `specs/upstream`, pinned to the revision
+/// `specs/config.json` records. They are licensed separately from this package.
+namespace mongo.internal.specs
+
+/// The pinned submodule, relative to the package root.
+pub const SUBMODULE: str = "specs/upstream"
+
+/// The root of a specifications checkout, or `.None` when there isn't one.
+///
+/// `MONGODB_SPECS` wins, so a checkout of your own overrides the submodule. Otherwise the
+/// submodule is used once it has been fetched with `git submodule update --init specs/upstream`.
+/// Tests that read fixtures do nothing when this is `.None`.
+pub fn root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("MONGODB_SPECS") is .Some(path) { return .Some(path) }
+    // An unreadable path is the same as an absent one here: the tests just do nothing.
+    let fetched = std.sys.Fs.exists("${SUBMODULE}/source") catch { std.sys.IoError => false }
+    if fetched { .Some(SUBMODULE) } else { .None }
+}
