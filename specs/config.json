@@ -1,0 +1,510 @@
+{
+  "specifications": {
+    "repository": "https://github.com/mongodb/specifications",
+    "branch": "master",
+    "sha": "49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d",
+    "committed": "2026-12-08",
+    "synced": "2026-12-31"
+  },
+  "suites": [
+    {
+      "id": "crud",
+      "layer": "Programmability",
+      "title": "CRUD",
+      "runners": [
+        "unified"
+      ],
+      "path": "crud",
+      "status": "supported",
+      "min_passed": 195
+    },
+    {
+      "id": "retryable-reads",
+      "layer": "Resilience",
+      "title": "Retryable reads",
+      "runners": [
+        "unified"
+      ],
+      "path": "retryable-reads",
+      "status": "supported",
+      "min_passed": 200
+    },
+    {
+      "id": "retryable-writes",
+      "layer": "Resilience",
+      "title": "Retryable writes",
+      "runners": [
+        "unified"
+      ],
+      "path": "retryable-writes",
+      "status": "supported",
+      "min_passed": 100
+    },
+    {
+      "id": "transactions",
+      "layer": "Resilience",
+      "title": "Transactions",
+      "runners": [
+        "unified"
+      ],
+      "path": "transactions",
+      "status": "supported",
+      "min_passed": 84
+    },
+    {
+      "id": "transactions-convenient-api",
+      "layer": "Resilience",
+      "title": "Convenient transactions API",
+      "runners": [
+        "unified"
+      ],
+      "path": "transactions-convenient-api",
+      "status": "supported",
+      "min_passed": 23
+    },
+    {
+      "id": "sessions",
+      "layer": "Resilience",
+      "title": "Sessions",
+      "runners": [
+        "unified"
+      ],
+      "path": "sessions",
+      "status": "supported",
+      "min_passed": 11
+    },
+    {
+      "id": "change-streams",
+      "layer": "Programmability",
+      "title": "Change streams",
+      "runners": [
+        "unified"
+      ],
+      "path": "change-streams",
+      "status": "supported",
+      "min_passed": 55
+    },
+    {
+      "id": "read-write-concern",
+      "layer": "Programmability",
+      "title": "Read/write concern",
+      "runners": [
+        "legacy",
+        "unified"
+      ],
+      "path": "read-write-concern",
+      "status": "supported",
+      "min_passed": 28
+    },
+    {
+      "id": "collection-management",
+      "layer": "Programmability",
+      "title": "Collection management",
+      "runners": [
+        "unified"
+      ],
+      "path": "collection-management",
+      "status": "supported",
+      "min_passed": 6
+    },
+    {
+      "id": "run-command",
+      "layer": "Programmability",
+      "title": "Run command",
+      "runners": [
+        "unified"
+      ],
+      "path": "run-command",
+      "status": "supported",
+      "min_passed": 7
+    },
+    {
+      "id": "causal-consistency",
+      "layer": "Resilience",
+      "title": "Causal consistency",
+      "runners": [
+        "unified"
+      ],
+      "path": "causal-consistency",
+      "status": "supported",
+      "min_passed": 15
+    },
+    {
+      "id": "connection-string",
+      "layer": "Communication",
+      "title": "Connection string",
+      "runners": [
+        "legacy"
+      ],
+      "path": "connection-string/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "uri-options",
+      "layer": "Communication",
+      "title": "URI options",
+      "runners": [
+        "legacy"
+      ],
+      "path": "uri-options/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "initial-dns-seedlist-discovery",
+      "layer": "Communication",
+      "title": "Initial DNS seedlist discovery",
+      "runners": [
+        "legacy"
+      ],
+      "path": "initial-dns-seedlist-discovery/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "auth",
+      "layer": "Authentication",
+      "title": "Authentication",
+      "runners": [
+        "legacy"
+      ],
+      "path": "auth/tests/legacy",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "server-discovery-and-monitoring",
+      "layer": "Connectivity",
+      "title": "Server discovery and monitoring",
+      "runners": [
+        "legacy"
+      ],
+      "path": "server-discovery-and-monitoring/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "server-selection",
+      "layer": "Availability",
+      "title": "Server selection",
+      "runners": [
+        "legacy"
+      ],
+      "path": "server-selection/tests",
+      "status": "supported",
+      "min_passed": 0
+    },
+    {
+      "id": "mongodb-handshake",
+      "layer": "Communication",
+      "title": "Handshake metadata",
+      "runners": [],
+      "path": "mongodb-handshake",
+      "status": "not-implemented",
+      "min_passed": 0,
+      "reason": "the handshake itself is implemented and tested in conn_tests.blood; the gap is appendMetadata, which the suite's one fixture and most of its prose tests need"
+    },
+    {
+      "id": "mongodb-handshake-env",
+      "layer": "Communication",
+      "title": "Handshake environment metadata",
+      "runners": [],
+      "path": "mongodb-handshake",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "client.env would read environment variables from library code, and the library's caps deliberately exclude .Env"
+    },
+    {
+      "id": "compression",
+      "layer": "Communication",
+      "title": "Wire compression",
+      "runners": [],
+      "path": "compression",
+      "status": "not-implemented",
+      "min_passed": 0,
+      "reason": "integration.sh replica runs it with zstd, snappy and zlib, but no spec fixtures cover it"
+    },
+    {
+      "id": "message",
+      "layer": "Communication",
+      "title": "Command execution",
+      "runners": [],
+      "path": "message",
+      "status": "not-implemented",
+      "min_passed": 0
+    },
+    {
+      "id": "ocsp-support",
+      "layer": "Communication",
+      "title": "OCSP support",
+      "runners": [],
+      "path": "ocsp-support",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "TLS 1.3 only, no OCSP stapling"
+    },
+    {
+      "id": "socks5-support",
+      "layer": "Communication",
+      "title": "SOCKS5 proxy support",
+      "runners": [],
+      "path": "socks5-support",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "proxies are unsupported"
+    },
+    {
+      "id": "connection-monitoring-and-pooling",
+      "layer": "Connectivity",
+      "title": "Connection monitoring and pooling",
+      "runners": [],
+      "path": "connection-monitoring-and-pooling",
+      "status": "not-implemented",
+      "min_passed": 0
+    },
+    {
+      "id": "load-balancers",
+      "layer": "Connectivity",
+      "title": "Load balancer support",
+      "runners": [],
+      "path": "load-balancers",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "load balancers are unsupported"
+    },
+    {
+      "id": "max-staleness",
+      "layer": "Availability",
+      "title": "Max staleness",
+      "runners": [],
+      "path": "max-staleness",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "maxStalenessSeconds is unsupported"
+    },
+    {
+      "id": "polling-srv-records-for-mongos-discovery",
+      "layer": "Availability",
+      "title": "Periodic SRV polling",
+      "runners": [],
+      "path": "polling-srv-records-for-mongos-discovery",
+      "status": "not-implemented",
+      "min_passed": 0
+    },
+    {
+      "id": "client-side-operations-timeout",
+      "layer": "Resilience",
+      "title": "Client-side operations timeout",
+      "runners": [],
+      "path": "client-side-operations-timeout",
+      "status": "not-implemented",
+      "min_passed": 0
+    },
+    {
+      "id": "index-management",
+      "layer": "Programmability",
+      "title": "Index management",
+      "runners": [],
+      "path": "index-management",
+      "status": "not-implemented",
+      "min_passed": 0
+    },
+    {
+      "id": "versioned-api",
+      "layer": "Programmability",
+      "title": "Stable API",
+      "runners": [],
+      "path": "versioned-api",
+      "status": "not-implemented",
+      "min_passed": 0
+    },
+    {
+      "id": "gridfs",
+      "layer": "Programmability",
+      "title": "GridFS",
+      "runners": [],
+      "path": "gridfs",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "GridFS is unsupported"
+    },
+    {
+      "id": "client-side-encryption",
+      "layer": "Programmability",
+      "title": "Client-side encryption",
+      "runners": [],
+      "path": "client-side-encryption",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "client-side field level encryption is unsupported"
+    },
+    {
+      "id": "command-logging-and-monitoring",
+      "layer": "Observability",
+      "title": "Command logging and monitoring",
+      "runners": [],
+      "path": "command-logging-and-monitoring",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "driver monitoring and logging events are unsupported"
+    },
+    {
+      "id": "logging",
+      "layer": "Observability",
+      "title": "Standardized logging",
+      "runners": [],
+      "path": "logging",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "driver monitoring and logging events are unsupported"
+    },
+    {
+      "id": "client-backpressure",
+      "layer": "Observability",
+      "title": "Client backpressure",
+      "runners": [],
+      "path": "client-backpressure",
+      "status": "wont-implement",
+      "min_passed": 0,
+      "reason": "the overload labels of MongoDB 9 are unsupported"
+    },
+    {
+      "id": "open-telemetry",
+      "layer": "Observability",
+      "title": "OpenTelemetry",
+      "runners": [],
+      "path": "open-telemetry",
+      "status": "wont-implement",
+      "min_passed": 0
+    },
+    {
+      "id": "atlas-sfp-testing",
+      "layer": "Testability",
+      "title": "Atlas SFP testing",
+      "runners": [],
+      "path": "atlas-sfp-testing",
+      "status": "wont-implement",
+      "min_passed": 0
+    }
+  ],
+  "disabled": [],
+  "known_differences": [
+    {
+      "file": "aggregate-write-readPreference.json",
+      "case": "for 5.0+ server",
+      "failure": "readPreference is missing",
+      "reason": "aggregations that write always use the primary"
+    },
+    {
+      "case": "sets comment on getMore",
+      "failure": "getMore: .comment is missing",
+      "reason": "comments are sent with the first command only"
+    },
+    {
+      "file": "-serverErrors.json",
+      "case": "two connection failures",
+      "failure": "no label RetryableWriteError",
+      "reason": "is_outcome_unknown reports an uncertain write instead of a label"
+    },
+    {
+      "file": "bulkWrite.json",
+      "case": "First insertOne is never committed",
+      "failure": "the result is missing",
+      "reason": "a bulk write that never started returns only the cause"
+    },
+    {
+      "file": "abort.json",
+      "case": "two aborts",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "abort.json",
+      "case": "abort without start",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "abort.json",
+      "case": "abort directly after",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "commit.json",
+      "case": "reset session state abort",
+      "failure": "abortTransaction should have failed",
+      "reason": "abort returns nothing"
+    },
+    {
+      "file": "commit.json",
+      "case": "/ commit after",
+      "failure": "no transaction started",
+      "reason": "an aborted transaction counts as not started"
+    },
+    {
+      "file": "backpressure-retryable-abort.json",
+      "failure": "2 events instead of 4",
+      "reason": "the overload labels of MongoDB 9 aren't supported"
+    },
+    {
+      "file": "backpressure-",
+      "case": "maxAttempts=2",
+      "failure": "events instead of",
+      "reason": "the overload labels of MongoDB 9 aren't supported"
+    },
+    {
+      "file": "backpressure-",
+      "failure": "(code 112, WriteConflict)",
+      "reason": "the overload labels of MongoDB 9 aren't supported"
+    },
+    {
+      "file": "error-labels",
+      "case": "CommitResult labels to connection errors",
+      "failure": "no label RetryableWriteError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "error-labels.json",
+      "case": "add TransientTransactionError label to connection",
+      "failure": "no label TransientTransactionError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "do-not-retry-read-in-transaction.json",
+      "failure": "no label TransientTransactionError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "retryable-writes.json",
+      "case": "writes are not retried",
+      "failure": "no label TransientTransactionError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "retryable-commit.json",
+      "case": "fails after two errors",
+      "failure": "no label RetryableWriteError",
+      "reason": "connection errors carry no labels, and with_transaction checks their kind"
+    },
+    {
+      "file": "read-concern.json",
+      "case": "ignores collection readConcern",
+      "failure": ".readConcern is there",
+      "reason": "transactions accept the collection's read concern, because they have no options"
+    },
+    {
+      "file": "transaction-options.json",
+      "case": "readPreference inherited",
+      "failure": "find should have failed",
+      "reason": "reads in a transaction always use the primary"
+    },
+    {
+      "file": "change-streams-resume-errorLabels.json",
+      "case": "does not resume if error does not",
+      "failure": "iterateUntilDocumentOrError should have failed",
+      "reason": "change streams resume after more errors than required"
+    }
+  ]
+}

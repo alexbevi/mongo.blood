@@ -1,6 +1,7 @@
 /// MongoDB's official `mongodb+srv://` tests, on MongoDB's public test records.
 ///
-/// They ask real name servers, so they run only with both `MONGODB_SPECS` and `MONGO_TEST_DNS` set.
+/// They ask real name servers, so they need `MONGO_TEST_DNS` set as well as the fixtures from
+/// the `specs/upstream` checkout.
 namespace mongo
 
 /// The configuration after the DNS lookups, or the reason it was refused.
@@ -12,22 +13,31 @@ priv fn resolved(url: str) -> Config needs { Io } fails { Error } {
 
 /// What the case expects, compared with what happened. `""` when they agree.
 priv fn srv_case(name: str, case: std.json.Value) -> str needs { Io } {
-    let got = try resolved(text_in(case, "uri"))
+    let got = try resolved(tests.text_of(case, "uri"))
     if got is .Err(.Unsupported(_)) { return "unsupported" }
     if case.get_view("error") is .Some(_) { return if got is .Err(.Config(_)) { "" } else { "${name}: should be refused" } }
     let .Ok(c) = got else { return "${name}: ${got}" }
     let options = case.get_view("options") ?? return ""
-    let set = text_in(options.to_owned(), "replicaSet")
+    let set = tests.text_of(options.to_owned(), "replicaSet")
     if !set.is_empty() && set != c.replica_set { return "${name}: replica set is ${c.replica_set}" }
     let seeds = if case.get_view("seeds") is .Some(list) { list.len() } else { c.hosts.len() }
     if seeds != c.hosts.len() { "${name}: ${c.hosts.len()} hosts" } else { "" }
 }
 
-priv fn text_in(v: std.json.Value, key: str) -> str from {} { if v.get_view(key) is .Some(found) { found.as_str() ?? "" } else { "" } }
+/// Records one SRV run, and nothing when `MONGO_SPEC_LEDGER` was unset.
+///
+/// This file has to stay in namespace `mongo` to reach `resolve_srv`, so it borrows the
+/// shared test support from `mongo.tests` rather than living beside it.
+priv fn note_ledger(name: str, cases: u64, unsupported: u64, failed: u64)
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    tests.write_ledger(name, bson.doc().with("suite", "initial-dns-seedlist-discovery").with("runner", "legacy")
+        .with("cases", cases.to_i64()).with("unsupported", unsupported.to_i64())
+        .with("failed", failed.to_i64()))?
+}
 
-test "official SRV tests (set MONGODB_SPECS and MONGO_TEST_DNS to run)" {
+test "official SRV tests (set MONGO_TEST_DNS to run)" {
     provide { std.sys.Host, tls.Unaudited } {
-        let (root, dns_on) = (std.sys.Env.var("MONGODB_SPECS"), std.sys.Env.var("MONGO_TEST_DNS"))
+        let (root, dns_on) = (tests.specs_root(), std.sys.Env.var("MONGO_TEST_DNS"))
         let failures: Vec<str> = []
         let (cases, unsupported): (u64, u64) = (0, 0)
         if root is .Some(path) && dns_on is .Some(_) {
@@ -41,6 +51,7 @@ test "official SRV tests (set MONGODB_SPECS and MONGO_TEST_DNS to run)" {
                 }
             }
             let _ = dbg("SRV: ${cases} cases, ${unsupported} need unsupported features")
+            note_ledger("srv", cases, unsupported, failures.len())?
         }
         for line in failures { let _ = dbg(line.clone()) }
         assert failures.is_empty()
@@ -48,9 +59,9 @@ test "official SRV tests (set MONGODB_SPECS and MONGO_TEST_DNS to run)" {
     }
 }
 
-test "official SRV host name tests (set MONGODB_SPECS to run)" {
+test "official SRV host name tests (needs the specs checkout)" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let root = std.sys.Env.var("MONGODB_SPECS")
+        let root = tests.specs_root()
         let failures: Vec<str> = []
         let cases: u64 = 0
         if root is .Some(path) {
@@ -60,10 +71,11 @@ test "official SRV host name tests (set MONGODB_SPECS to run)" {
                 if !entry.name.ends_with(".json") || entry.name.contains("valid-unicode") { continue }
                 cases += 1
                 let case = std.json.Value.parse(std.sys.Fs.read_text("${dir}/${entry.name}")?)?
-                let name = Config.from_url(text_in(case, "uri").split("?")[0])?.srv_name
-                let target = text_in(case.get("srvRecords")?.at(0)?, "target")
+                let name = Config.from_url(tests.text_of(case, "uri").split("?")[0])?.srv_name
+                let target = tests.text_of(case.get("srvRecords")?.at(0)?, "target")
                 if internal.dns.trusted_host(name, target) is .Some(_) == (case.get_view("error") is .Some(_)) { failures.push(entry.name.clone()) }
             }
+            note_ledger("srv-host-names", cases, 0, failures.len())?
         }
         for line in failures { let _ = dbg(line.clone()) }
         assert failures.is_empty()

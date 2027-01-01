@@ -13,6 +13,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The fixtures come from the pinned checkout unless MONGODB_SPECS overrides it.
+specs_root() {
+    echo "${MONGODB_SPECS:-specs/upstream}"
+}
+
+# Suites record their counts here, for the compatibility table. Nothing else is written.
+export MONGO_SPEC_LEDGER="${MONGO_SPEC_LEDGER:-specs/results}"
+
 # Wait for each prerequisite to succeed, including the actual election.
 until_ready() {
     for ((i=0; i<60; i++)); do
@@ -28,15 +36,21 @@ mongo_eval() {
 }
 
 case "${1:-}" in
-    replica | shared)
+    replica | shared | specs)
         port=37198
         container=$(docker run --rm -d -p "127.0.0.1:$port:$port" "$image" --port "$port" --replSet rs0 --setParameter enableTestCommands=1)
         until_ready mongo_eval 'db.adminCommand({ping:1})'
         mongo_eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:37198"}]})'
         until_ready mongo_eval 'if (!db.hello().isWritablePrimary || !db.adminCommand({getParameter:1,enableTestCommands:1}).enableTestCommands) quit(1)'
-        if [[ "$1" == shared ]]; then
-            test -d "$MONGODB_SPECS/source/crud/tests"
+        if [[ "$1" == shared || "$1" == specs ]]; then
+            test -d "$(specs_root)/source/crud/tests"
+            # The suites that need no server leave ledgers too, so the table covers them all.
+            if [[ "$1" == specs ]]; then blood test --timeout 100 -k 'official' --show-output; fi
             MONGO_TEST_SHARED_URL="mongodb://127.0.0.1:$port/?replicaSet=rs0" blood test --timeout 600 -k 'shared driver tests' --show-output
+            if [[ "$1" == specs ]]; then
+                echo
+                python3 .github/scripts/spec_table.py
+            fi
             exit
         fi
         export MONGO_TEST_REQUIRE_FAULTS=1
@@ -117,5 +131,5 @@ P
         export MONGODB_URL=mongodb://127.0.0.1:37202
         for visits in 1 2; do blood run | tee "$work/said"; grep -qx "Ada: $visits" "$work/said"; done
         ;;
-    *) echo "Usage: MONGO_VERSION=8.0 bash $0 {replica|shared|failover|tls|app}" >&2; exit 2 ;;
+    *) echo "Usage: MONGO_VERSION=8.0 bash $0 {replica|shared|specs|failover|tls|app}" >&2; exit 2 ;;
 esac

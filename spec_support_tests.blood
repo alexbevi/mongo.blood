@@ -1,0 +1,220 @@
+/// What every spec runner in this package shares: where the fixtures are, what
+/// `specs/config.json` declares, how results are tallied, and where they are recorded.
+///
+/// The fixtures live in a git ignored clone at `specs/upstream`, which
+/// `sync_specs.py --ensure` puts at the revision `specs/config.json` records. They are licensed separately from this package.
+///
+/// This is test support, never library code: reading `MONGODB_SPECS` needs `.Env`, which
+/// `test_caps` grants and the library's own `caps` deliberately don't, so a module here would
+/// break every consumer that only grants the library's.
+///
+/// `priv` reaches across files of the same namespace, so the runners in `spec_uri_tests.blood`
+/// and `spec_topology_tests.blood` use all of this directly. The three `pub` items are for
+/// `spec_srv_tests.blood`, which has to declare `namespace mongo` to reach `resolve_srv`.
+namespace mongo.tests
+
+/// The pinned checkout, relative to the package root.
+priv const PINNED: str = "specs/upstream"
+
+/// The root of a specifications checkout, or `.None` when there isn't one.
+///
+/// `MONGODB_SPECS` wins, so a checkout of your own overrides the pinned one. Otherwise
+/// `specs/upstream` is used once `sync_specs.py --ensure` has fetched it.
+/// Tests that read fixtures do nothing when this is `.None`.
+pub fn specs_root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("MONGODB_SPECS") is .Some(path) { return .Some(path) }
+    // An unreadable path counts as an absent one here, and the tests then do nothing.
+    let fetched = std.sys.Fs.exists("${PINNED}/source") catch { std.sys.IoError => false }
+    if fetched { .Some(PINNED) } else { .None }
+}
+
+// The configuration
+
+/// One specification suite, as `specs/config.json` describes it.
+priv struct Suite {
+    priv id: str,
+    /// The group it appears under in the compatibility table.
+    priv layer: str,
+    priv title: str,
+    /// Which runners cover it: `unified`, `legacy`, or both. Empty means no runner yet.
+    priv runners: Vec<str>,
+    /// The folder under `source/`, for runners that walk one.
+    priv path: str,
+    /// `supported`, `partial`, `not-implemented` or `wont-implement`.
+    priv status: str,
+    /// The fewest tests that must pass on MongoDB 7.0 and newer, which catches a suite
+    /// that stops running by mistake.
+    priv min_passed: u64,
+    priv reason: str,
+}
+
+/// A rule that names tests by file and description. An empty field matches anything.
+priv struct Rule {
+    priv suite: str,
+    /// Part of the file name.
+    priv file: str,
+    /// Part of the test's description.
+    priv case: str,
+    /// Part of the expected failure, for a deliberate difference. Any other failure is a
+    /// regression.
+    priv failure: str,
+    priv reason: str,
+}
+
+/// Everything `specs/config.json` declares.
+priv struct SpecConfig {
+    /// The pinned revision of the specifications.
+    priv sha: str,
+    priv suites: Vec<Suite>,
+    /// Tests this package doesn't run at all.
+    priv disabled: Vec<Rule>,
+    /// Tests that fail because this driver deliberately differs from MongoDB's own.
+    priv known_differences: Vec<Rule>,
+}
+
+priv const CONFIG_PATH: str = "specs/config.json"
+
+/// Whether `options` holds `want`.
+priv fn one_of(options: Vec<str>, want: str) -> bool {
+    for o in options { if o == want { return true } }
+    false
+}
+
+/// Whether `runner` covers this suite.
+priv fn runs_with(suite: Suite, runner: str) -> bool {
+    for name in suite.runners { if name == runner { return true } }
+    false
+}
+
+priv fn spec_text(d: bson.Document, key: str) -> str { d.get<str>(key) ?? "" }
+
+/// A JSON integer arrives as `Int32` or `Int64`, depending on how large it is.
+priv fn spec_count(d: bson.Document, key: str) -> u64 {
+    match d.get_view(key) {
+        .Some(.Int32(n)) => if n > 0i32 { n.to_u64() } else { 0 },
+        .Some(.Int64(n)) => if n > 0i64 { n.to_u64() } else { 0 },
+        _ => 0,
+    }
+}
+
+priv fn spec_rules(d: bson.Document, key: str) -> Vec<Rule> {
+    [Rule {
+        suite: spec_text(entry, "suite"), file: spec_text(entry, "file"), case: spec_text(entry, "case"),
+        failure: spec_text(entry, "failure"), reason: spec_text(entry, "reason"),
+    } for entry in d.get<Vec<bson.Document>>(key) ?? []]
+}
+
+/// Reads `specs/config.json`, which is the source of truth for the pinned revision, the
+/// suites this package runs, and what it deliberately skips or differs on.
+priv fn spec_config() -> SpecConfig needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, bson.Error } {
+    let file = bson.Document.from_json(std.sys.Fs.read_text(CONFIG_PATH)?)?
+    let pinned = file.get<bson.Document>("specifications") ?? bson.doc()
+    SpecConfig {
+        sha: spec_text(pinned, "sha"),
+        suites: [Suite {
+            id: spec_text(entry, "id"), layer: spec_text(entry, "layer"), title: spec_text(entry, "title"),
+            runners: entry.get<Vec<str>>("runners") ?? [], path: spec_text(entry, "path"), status: spec_text(entry, "status"),
+            min_passed: spec_count(entry, "min_passed"), reason: spec_text(entry, "reason"),
+        } for entry in file.get<Vec<bson.Document>>("suites") ?? []],
+        disabled: spec_rules(file, "disabled"),
+        known_differences: spec_rules(file, "known_differences"),
+    }
+}
+
+// Ledgers
+
+/// Where a test run records its results, or `.None` when it shouldn't record them.
+priv fn ledger_dir() -> Option<str> needs { std.sys.Env } { std.sys.Env.var("MONGO_SPEC_LEDGER") }
+
+/// Records one run's measurements as JSON under `MONGO_SPEC_LEDGER`, named `name.json`.
+///
+/// With `MONGO_SPEC_LEDGER` unset this writes nothing, so an ordinary `blood test` leaves no
+/// files behind. The ledger holds counts only. What each suite is called and which layer it
+/// belongs to stays in `specs/config.json`.
+pub fn write_ledger(name: str, report: bson.Document) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(dir) = ledger_dir() else { return }
+    std.sys.Fs.make_dir_all(dir)?
+    let out = std.bytes.Bytes.new()
+    out.push_str(report.to_json())
+    std.sys.Fs.write("${dir}/${name}.json", out.into_vec())?
+}
+
+// Reading the fixtures
+
+pub fn text_of(v: std.json.Value, key: str) -> str from {} {
+    let .Some(found) = v.get_view(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+priv fn flag_of(v: std.json.Value, key: str) -> bool {
+    let .Some(found) = v.get_view(key) else { return false }
+    found.as_bool() ?? false
+}
+
+priv fn items_of(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let .Some(list) = v.get_view(key) else { return [] }
+    [item.to_owned() for i in 0..list.len() if list.at_view(i) is .Some(item)]
+}
+
+priv fn sub(v: std.json.Value, key: str) -> std.json.Value from {} {
+    let .Some(found) = v.get_view(key) else { return .Null }
+    found.to_owned()
+}
+
+/// The JSON object as a BSON document, so tests can feed it in as a server's reply.
+priv fn as_document(v: std.json.Value) -> bson.Document from {} { bson.Document.from_json(v.encode()) ?? bson.doc() }
+
+// Counting the results
+
+/// Results of a spec run. Cases that need something this package says it doesn't support are
+/// counted, never silently passed.
+priv struct Tally {
+    priv cases: u64 = 0,
+    priv unsupported: Vec<str> = [],
+    priv failures: Vec<str> = [],
+}
+
+priv fn check(mut t: Tally, name: str, what: str, ok: bool) {
+    if !ok { t.failures.push("${name}: ${what}") }
+}
+
+/// Prints one legacy runner's result and records it under `MONGO_SPEC_LEDGER`.
+priv fn report(t: Tally, suite: str, what: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    for line in t.failures { let _ = dbg(line.clone()) }
+    let _ = dbg("${what}: ${t.cases} cases, ${t.unsupported.len()} need unsupported features, ${t.failures.len()} failures")
+    write_ledger(std.text.replace(what, " ", "-"), bson.doc()
+        .with("suite", suite)
+        .with("runner", "legacy")
+        .with("cases", t.cases.to_i64())
+        .with("unsupported", t.unsupported.len().to_i64())
+        .with("failed", t.failures.len().to_i64()))?
+}
+
+test "specs/config.json is well formed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let c = spec_config()?
+        assert c.sha.len() == 40
+        assert !c.suites.is_empty()
+
+        let (unified, ids): (u64, Vec<str>) = (0, [])
+        for s in c.suites {
+            assert !s.id.is_empty() && !s.layer.is_empty() && !s.title.is_empty()
+            // A typo here would quietly drop a suite from the run and from the table.
+            assert one_of(["supported", "partial", "not-implemented", "wont-implement"], s.status)
+            for r in s.runners { assert one_of(["unified", "legacy"], r) }
+            if runs_with(s, "unified") { unified += 1 }
+            assert !one_of(ids, s.id)
+            ids.push(s.id.clone())
+        }
+        assert unified > 0
+
+        // Every rule must name a suite that exists, or it silently matches nothing.
+        for r in c.disabled { assert one_of(ids, r.suite) }
+        for d in c.known_differences { assert !d.failure.is_empty() && !d.reason.is_empty() }
+
+        // Each suite's folder must still be there, which catches a rename after a sync.
+        if specs_root() is .Some(root) {
+            for s in c.suites { assert std.sys.Fs.exists("${root}/source/${s.path}")? }
+        }
+    }
+}

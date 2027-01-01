@@ -153,17 +153,18 @@ The driver checks servers during operations. After a failover, the first query m
 
 ## Testing
 
-Run `blood pkg lock` once, then `blood check`, `blood lint *.blood internal/*.blood` and `blood test`. Set `MONGODB_SPECS` to a [specifications checkout](https://github.com/mongodb/specifications/tree/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d) for the supported fixtures. `MONGO_TEST_DNS=1` enables public DNS lookups.
+Run `python3 .github/scripts/sync_specs.py --ensure` once to fetch MongoDB's [specifications](specs/README.md) at the pinned revision, then `blood pkg lock`, `blood check`, `blood lint *.blood internal/*.blood` and `blood test`. Without that checkout the tests that read fixtures do nothing. `MONGO_TEST_DNS=1` enables public DNS lookups.
 
 [Linux CI](.github/workflows/ci.yml) starts disposable MongoDB 7.0, 8.0, 8.3 and 9.0 servers with [this script](.github/scripts/integration.sh). Run it from the repository root with Docker and OpenSSL. Set `MONGO_VERSION` to choose a version. The default is 9.0.
 
 | Command | What it exercises | Loopback ports |
 |---|---|---|
 | `bash .github/scripts/integration.sh replica` | Replica set operations, injected failures, zstd, snappy and zlib | 37198 |
-| `bash .github/scripts/integration.sh shared` | MongoDB's [shared driver tests](unified_tests.blood) for CRUD, retries, sessions, transactions and change streams. Needs `MONGODB_SPECS` | 37198 |
+| `bash .github/scripts/integration.sh shared` | MongoDB's [shared driver tests](unified_tests.blood) for CRUD, retries, sessions, transactions and change streams. Needs the specs checkout | 37198 |
 | `bash .github/scripts/integration.sh failover` | Secondary reads and a primary election | 37211–37213 |
 | `bash .github/scripts/integration.sh tls` | SCRAM login and certificate checks | 37201 |
 | `bash .github/scripts/integration.sh app` | The [skill](skills/mongo-blood/SKILL.md)'s program and tests in a new project | 37202 |
+| `bash .github/scripts/integration.sh specs` | Every specification suite, then prints the [compatibility table](specs/README.md) | 37198 |
 
 > [!CAUTION]
 > Set `MONGO_TEST_URL` manually only for a **disposable deployment**. The [live tests](live_tests.blood) write and drop databases named `blood_mongo_*`, configure failpoints and can force a primary stepdown on replica sets with at least three members.
